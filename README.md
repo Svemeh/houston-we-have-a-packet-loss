@@ -30,18 +30,13 @@ useful alarm is on loss *outside* the handover second — which the hourly rollu
 
 ## Install
 
-Pick one:
-
-- [macOS](#macos)
-- [Windows](#windows)
-- [Linux](#linux)
-- [Docker](#docker) (Linux server, NAS or Raspberry Pi)
-- [Running from source](#running-from-source)
-
 The dashboard is at <http://localhost:2101>. Set your location once in the **Sky View** card.
-To update, download and run again.
+To update, download and run again. To build it yourself, see [Running from source](#running-from-source).
 
-### macOS
+Platform:
+
+<details>
+<summary><b>macOS</b></summary>
 
 **Download**
 
@@ -77,7 +72,10 @@ rm -rf ~/Library/Application\ Support/Houston ~/Library/Logs/Houston
 | Log | `~/Library/Logs/Houston/houston.log` |
 | Starts | at login (at boot if installed over SSH) |
 
-### Windows
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
 
 **Download** (PowerShell)
 
@@ -112,7 +110,10 @@ Remove-Item -Recurse -Force C:\ProgramData\Houston
 | Data | `C:\ProgramData\Houston` |
 | Starts | at startup |
 
-### Linux
+</details>
+
+<details>
+<summary><b>Linux</b></summary>
 
 **Download**
 
@@ -148,7 +149,10 @@ sudo rm -rf /var/lib/houston
 | Log | `journalctl -u houston` |
 | Starts | at boot (systemd) |
 
-### Docker
+</details>
+
+<details>
+<summary><b>Docker</b> (Linux server, NAS or Raspberry Pi)</summary>
 
 For Linux hosts. On a Mac or Windows PC, Docker Desktop runs containers in a VM, and that extra hop shows up in
 every ping, so use the installer instead.
@@ -191,6 +195,8 @@ docker volume rm houston-data
 
 The image runs as a non-root user, so the host must allow ping sockets. See the ICMP note under
 [Running from source](#running-from-source).
+
+</details>
 
 ## Features
 
