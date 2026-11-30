@@ -58,8 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-los
 **Remove app and all data**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- uninstall
-rm -rf ~/Library/Application\ Support/Houston ~/Library/Logs/Houston
+curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- purge
 ```
 
 **Where it is**
@@ -94,11 +93,10 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1))) -Uninstall
 ```
 
-**Remove app and all data** (PowerShell, as admin)
+**Remove app and all data** (PowerShell)
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1))) -Uninstall
-Remove-Item -Recurse -Force C:\ProgramData\Houston
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1))) -Purge
 ```
 
 **Where it is**
@@ -135,8 +133,7 @@ curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-los
 **Remove app and all data**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- uninstall
-sudo rm -rf /var/lib/houston
+curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- purge
 ```
 
 **Where it is**

@@ -7,12 +7,14 @@
 #
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1))) -Uninstall
 #
+# To remove it and all its data, use -Purge instead of -Uninstall.
+#
 # Needs admin once (Windows asks): Houston runs as a SYSTEM scheduled task at
 # startup, so it keeps measuring with nobody logged in.
 #   app   C:\Program Files\Houston\houston.exe
 #   data  C:\ProgramData\Houston\data
 
-param([switch]$Uninstall)
+param([switch]$Uninstall, [switch]$Purge)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar makes downloads crawl
@@ -36,6 +38,7 @@ if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrat
     Write-Host 'Houston needs admin rights once to install. Windows will ask.'
     $command = "& ([scriptblock]::Create((irm '$ScriptUrl')))"
     if ($Uninstall) { $command += ' -Uninstall' }
+    if ($Purge) { $command += ' -Purge' }
     $command += "; Write-Host; Read-Host 'Done. Press Enter to close'"
     Start-Process powershell -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command)
     return
@@ -53,11 +56,16 @@ function Stop-Houston {
 
 # ---- Uninstall --------------------------------------------------------------
 
-if ($Uninstall) {
+if ($Uninstall -or $Purge) {
     Stop-Houston
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $AppDir -ErrorAction SilentlyContinue
-    Write-Host "Houston removed. Your data is still in $DataDir\data"
+    if ($Purge) {
+        Remove-Item -Recurse -Force $DataDir -ErrorAction SilentlyContinue
+        Write-Host 'Houston and all its data removed.'
+    } else {
+        Write-Host "Houston removed. Your data is still in $DataDir\data"
+    }
     return
 }
 
