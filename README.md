@@ -30,53 +30,167 @@ useful alarm is on loss *outside* the handover second — which the hourly rollu
 
 ## Install
 
-**macOS / Linux**
+Pick one:
+
+- [macOS](#macos)
+- [Windows](#windows)
+- [Linux](#linux)
+- [Docker](#docker) (Linux server, NAS or Raspberry Pi)
+- [Running from source](#running-from-source)
+
+The dashboard is at <http://localhost:2101>. Set your location once in the **Sky View** card.
+To update, download and run again.
+
+### macOS
+
+**Download**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh
+curl -fsSLO https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh
 ```
 
-**Windows** (PowerShell)
+**Run**
 
-```powershell
-irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1 | iex
+```sh
+sh install.sh
 ```
 
-The installer downloads the latest release, checks its checksum, sets Houston up to run in the background
-and opens the dashboard at <http://localhost:2101>. Set your location once in the dashboard's **Sky View** card. Run the
-same command again to update.
-
-| | Runs | Data | Needs |
-|---|---|---|---|
-| macOS | at login (LaunchAgent); installed over SSH: at boot (LaunchDaemon) | `~/Library/Application Support/Houston` | nothing; sudo over SSH |
-| Linux | at boot (systemd) | `/var/lib/houston` | sudo |
-| Windows | at startup (scheduled task) | `C:\ProgramData\Houston` | admin, once |
-
-To uninstall (data is kept):
+**Remove app, keep data**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- uninstall
 ```
 
+**Remove app and all data**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- uninstall
+rm -rf ~/Library/Application\ Support/Houston ~/Library/Logs/Houston
+```
+
+**Where it is**
+
+| | |
+|---|---|
+| App | `~/Library/Application Support/Houston` |
+| Data | `~/Library/Application Support/Houston/data` |
+| Log | `~/Library/Logs/Houston/houston.log` |
+| Starts | at login (at boot if installed over SSH) |
+
+### Windows
+
+**Download** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1 -OutFile install.ps1
+```
+
+**Run** (PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+**Remove app, keep data** (PowerShell)
+
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1))) -Uninstall
 ```
 
+**Remove app and all data** (PowerShell, as admin)
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.ps1))) -Uninstall
+Remove-Item -Recurse -Force C:\ProgramData\Houston
+```
+
+**Where it is**
+
+| | |
+|---|---|
+| App | `C:\Program Files\Houston` |
+| Data | `C:\ProgramData\Houston` |
+| Starts | at startup |
+
+### Linux
+
+**Download**
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh
+```
+
+**Run**
+
+```sh
+sh install.sh
+```
+
+**Remove app, keep data**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- uninstall
+```
+
+**Remove app and all data**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- uninstall
+sudo rm -rf /var/lib/houston
+```
+
+**Where it is**
+
+| | |
+|---|---|
+| App | `/usr/local/bin/houston` |
+| Data | `/var/lib/houston` |
+| Log | `journalctl -u houston` |
+| Starts | at boot (systemd) |
+
 ### Docker
 
-For a Linux machine that already runs Docker (home server, NAS, Raspberry Pi):
+For Linux hosts. On a Mac or Windows PC, Docker Desktop runs containers in a VM, and that extra hop shows up in
+every ping, so use the installer instead.
+
+**Download**
+
+```sh
+docker pull ghcr.io/svemeh/houston-we-have-a-packet-loss
+```
+
+**Run**
 
 ```sh
 docker run -d --name houston --restart unless-stopped --network host \
   -v houston-data:/app/data ghcr.io/svemeh/houston-we-have-a-packet-loss
 ```
 
-or `docker compose up -d` with [`compose.yml`](compose.yml). Host networking lets Houston find the real LAN
-router and keeps Docker's NAT out of the ping times. On a Mac or Windows PC use the installer instead: Docker
-Desktop runs containers in a VM, and that extra hop shows up in every ping.
+**Remove app, keep data**
 
-The image runs as a non-root user, so pinging relies on the host allowing ping sockets, the default on
-current distros. If the hops log `permission denied`, see the ICMP note under [Running from source](#running-from-source).
+```sh
+docker rm -f houston
+docker rmi ghcr.io/svemeh/houston-we-have-a-packet-loss
+```
+
+**Remove app and all data**
+
+```sh
+docker rm -f houston
+docker rmi ghcr.io/svemeh/houston-we-have-a-packet-loss
+docker volume rm houston-data
+```
+
+**Where it is**
+
+| | |
+|---|---|
+| Image | `ghcr.io/svemeh/houston-we-have-a-packet-loss` |
+| Container | `houston` |
+| Data | Docker volume `houston-data` |
+
+The image runs as a non-root user, so the host must allow ping sockets. See the ICMP note under
+[Running from source](#running-from-source).
 
 ## Features
 
@@ -142,6 +256,8 @@ Engineering notes:
 Requires Go 1.26+ and a Starlink dish on the local network (or `-fake`).
 
 ```sh
+git clone https://github.com/Svemeh/houston-we-have-a-packet-loss
+cd houston-we-have-a-packet-loss
 go run .            # dashboard on http://localhost:2101
 go run . -fake      # synthetic dish, no Starlink needed
 go run . -oneshot   # check dish + internet reachability and exit
