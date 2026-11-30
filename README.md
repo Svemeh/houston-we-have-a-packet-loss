@@ -197,46 +197,7 @@ The image runs as a non-root user, so the host must allow ping sockets. See the 
 
 </details>
 
-<details>
-<summary><b>From source</b> (Go 1.26+)</summary>
-
-**Download**
-
-```sh
-git clone https://github.com/Svemeh/houston-we-have-a-packet-loss
-```
-
-**Run**
-
-```sh
-cd houston-we-have-a-packet-loss
-go run .
-```
-
-**Remove app, keep data**
-
-```sh
-mv houston-we-have-a-packet-loss/data houston-data
-rm -rf houston-we-have-a-packet-loss
-```
-
-**Remove app and all data**
-
-```sh
-rm -rf houston-we-have-a-packet-loss
-```
-
-**Where it is**
-
-| | |
-|---|---|
-| App | `houston-we-have-a-packet-loss/` |
-| Data | `houston-we-have-a-packet-loss/data` |
-| Starts | only while `go run .` runs |
-
-Flags and options: see [Running from source](#running-from-source).
-
-</details>
+**From source:** see [Running from source](#running-from-source).
 
 ## Features
 
