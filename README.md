@@ -178,7 +178,7 @@ Intervals, retention and thresholds live in [`const.go`](const.go).
 | `/incidents?range=1h` | Incidents, newest first; optional `kind=loss`, `latency` or `outage` |
 | `/log` · `/hopslog` | Raw JSONL |
 | `/location` | Observer location: `GET`, or `POST` JSON `{"latitude_deg":…,"longitude_deg":…}` |
-| `/serving` · `/obstructionmap` | Latest serving-satellite slot · Houston's own obstruction map (`enabled:false` without `-track-satellite`) |
+| `/serving` · `/obstructionmap` | Latest serving-satellite slot · Houston's own obstruction map (the dish's own map without `-track-satellite`) |
 | `/sky` | Sky view page (globe + serving satellite) |
 | `/diagnostics` | Diagnostics page (where the loss happens) |
 | `/handovers?range=1h` | Handover burst results |
@@ -239,6 +239,6 @@ A `v*` tag runs the same CI checks before [`release.yml`](.github/workflows/rele
 ## Known limitations
 
 - The dish's own drop counter reports ~3 s late relative to the pings.
-- Satellite tracking clears the dish's obstruction map every 15 s, so the Starlink app shows little or no obstruction while Houston runs. Run with `-track-satellite=false` to keep the app's map. Houston keeps its own map from the cells the dish traces each slot and uses that instead. Its obstruction % appears once 60 % of the sky above the service floor has been checked; until then the dashboard shows "BUILDING MAP". The resets don't affect how the dish works.
+- Satellite tracking clears the dish's obstruction map every 15 s, so the Starlink app shows little or no obstruction while Houston runs. Run with `-track-satellite=false` to keep the app's map; the dome then shows the dish's own map. Houston keeps its own map from the cells the dish traces each slot and uses that instead. Its obstruction % appears once 60 % of the sky above the service floor has been checked; until then the dashboard shows "BUILDING MAP". The resets don't affect how the dish works.
 - Houston's obstruction map doesn't know when the dish is moved to a new spot. Delete `data/obstructionMap.json` and restart after moving it.
 - The serving satellite is known only once its slot's arc has been traced, about 14 s into the slot. The Sky View, Serving Link and sky page therefore show the slot that just ended, not the one in progress.

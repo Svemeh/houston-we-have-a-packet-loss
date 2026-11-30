@@ -242,21 +242,28 @@ func TestObserveSlotFeedsTheObstructionMap(t *testing.T) {
 }
 
 func TestObstructionMapHandler(t *testing.T) {
-	get := func(mapper *ObstructionMapper) ObstructionMapView {
+	get := func(mapper *ObstructionMapper, dish ObstructionMapSource) ObstructionMapView {
 		recorder := httptest.NewRecorder()
-		newObstructionMapHandler(mapper)(recorder, httptest.NewRequest("GET", RouteObstructionMap, nil))
+		newObstructionMapHandler(mapper, dish, time.Second)(recorder, httptest.NewRequest("GET", RouteObstructionMap, nil))
 		var view ObstructionMapView
 		if err := json.NewDecoder(recorder.Body).Decode(&view); err != nil {
 			t.Fatal(err)
 		}
 		return view
 	}
-	if view := get(nil); view.Enabled || view.Cells != "" {
-		t.Errorf("tracking off: %+v", view)
+	if view := get(nil, nil); view.Enabled || view.Cells != "" {
+		t.Errorf("no map at all: %+v", view)
+	}
+	dish := &fakeMapSource{reads: []ObstructionMap{smallMap(map[int]float32{11: 1, 12: 0.7, 13: 0.8})}}
+	if view := get(nil, dish); !view.Enabled || view.Rows != 5 || view.Cells != "00000000000"+"121"+"00000000000" {
+		t.Errorf("tracking off, dish map: %+v", view)
+	}
+	if dish.cleared != 0 {
+		t.Error("serving the dish's map must not clear it")
 	}
 	mapper := testMapper(t)
 	mapper.MergeSlot(smallMap(map[int]float32{12: 1, 13: 0}), time.Now())
-	view := get(mapper)
+	view := get(mapper, dish)
 	if !view.Enabled || view.Rows != 5 || view.Cells != "000000000000"+"12"+"00000000000" || view.Fraction != nil || view.ObstructedNow != nil {
 		t.Errorf("view: %+v", view)
 	}
