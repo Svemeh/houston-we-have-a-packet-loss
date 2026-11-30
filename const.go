@@ -164,7 +164,7 @@ const (
 
 	// Own obstruction map (-track-satellite): every slot's traced cells merged, since the dish's own map is cleared each slot.
 	DefaultObstructionMapPath  = DataDir + "/obstructionMap.json"
-	ObstructedSNRBelow         = 0.5             // a traced cell below this SNR counts as blocked (dish: 1 clear, 0 blocked, -1 unknown)
+	ObstructedSNRBelow         = 0.75            // a cell below this SNR counts as blocked (dish: 1 clear, 0 blocked, -1 unknown); the Starlink app marks ≤ 0.7 red
 	ObstructionCellMaxCount    = 20              // per-cell slot count is halved past this, so recent slots outweigh old ones
 	ObstructionMapMinCoverage  = 0.6             // share of the sky above the service floor traced before an obstruction % is shown
 	ObstructionLiveMaxAge      = 3 * time.Second // "obstructed now" from the arc being traced is trusted this long

@@ -8,6 +8,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- uninstall
 #
+# To remove it and all its data:
+#
+#   curl -fsSL https://raw.githubusercontent.com/Svemeh/houston-we-have-a-packet-loss/main/install.sh | sh -s -- purge
+#
 # macOS: a LaunchAgent for your user, no sudo. Starts when you log in.
 #   Over SSH, or with nobody logged in on the screen, a LaunchAgent can't
 #   start, so it becomes a LaunchDaemon instead: still runs as you, starts at
@@ -246,7 +250,6 @@ mac_uninstall() {
 	if [ -f "$MAC_DAEMON_PLIST" ]; then
 		as_root rm -f "$MAC_DAEMON_PLIST"
 	fi
-	say "Houston removed. Your data is still in $MAC_APP_DIR/data"
 }
 
 # ---- Linux -------------------------------------------------------------------
@@ -326,7 +329,6 @@ linux_uninstall() {
 		as_root systemctl daemon-reload
 	fi
 	as_root rm -f "$LINUX_BIN"
-	say "Houston removed. Your data is still in /var/lib/houston/data"
 }
 
 # ---- Main --------------------------------------------------------------------
@@ -341,8 +343,21 @@ main() {
 		;;
 	uninstall)
 		if [ "$OS" = Darwin ]; then mac_uninstall; else linux_uninstall; fi
+		if [ "$OS" = Darwin ]; then data="$MAC_APP_DIR/data"; else data=/var/lib/houston/data; fi
+		say "Houston removed. Your data is still in $data"
 		;;
-	*) fail "unknown action: $action (install or uninstall)" ;;
+	purge)
+		if [ "$OS" = Darwin ]; then
+			mac_uninstall
+			rm -rf "$MAC_APP_DIR" "$MAC_LOG_DIR"
+		else
+			linux_uninstall
+			# DynamicUser keeps the real data in /var/lib/private; /var/lib/houston is a link to it.
+			as_root rm -rf /var/lib/houston /var/lib/private/houston
+		fi
+		say "Houston and all its data removed."
+		;;
+	*) fail "unknown action: $action (install, uninstall or purge)" ;;
 	esac
 }
 

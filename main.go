@@ -157,6 +157,11 @@ func main() {
 		}
 	}
 
+	var dishMapSource ObstructionMapSource
+	if !*trackSatellite {
+		dishMapSource, _ = collector.(ObstructionMapSource)
+	}
+
 	go pollLoop(ctx, collector, hub, logFile, tracker, obstructionMapper)
 	go pruneLoop(ctx, logFile, hopsLogFile, outageLogFile, handoverLogFile, servingLogFile)
 	go tracker.Run(ctx)
@@ -195,6 +200,8 @@ func main() {
 		tracker:          tracker,
 		serving:          servingTracker,
 		obstruction:      obstructionMapper,
+		dishMap:          dishMapSource,
+		dishTimeout:      *requestTimeout,
 		telemetryLogPath: *logPath,
 		hopsLogPath:      *hopsLogPath,
 		rollupLogPath:    *rollupLogPath,
