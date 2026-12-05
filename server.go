@@ -29,8 +29,10 @@ type dashboardSources struct {
 	pingHub      *Hub[PingSample]
 	hopsHub      *Hub[HopSample]
 	tracker      *SkyTracker
-	serving      *ServingTracker    // nil when tracking is off
-	obstruction  *ObstructionMapper // nil when tracking is off
+	serving      *ServingTracker      // nil when tracking is off
+	obstruction  *ObstructionMapper   // nil when tracking is off
+	dishMap      ObstructionMapSource // read directly when tracking is off; nil otherwise
+	dishTimeout  time.Duration
 
 	// Paths rather than sources, because the raw-log routes stream the file
 	// itself rather than parsing it.
@@ -88,7 +90,7 @@ func serveDashboard(ctx context.Context, listenAddress string, sources dashboard
 	router.HandleFunc(RouteSkyEvents, newSkyStreamHandler(sources.tracker))
 	router.HandleFunc(RouteLocation, newLocationHandler(sources.tracker, sources.settingsPath))
 	router.HandleFunc(RouteServing, newServingHandler(sources.serving))
-	router.HandleFunc(RouteObstructionMap, newObstructionMapHandler(sources.obstruction))
+	router.HandleFunc(RouteObstructionMap, newObstructionMapHandler(sources.obstruction, sources.dishMap, sources.dishTimeout))
 	router.HandleFunc(RouteConstellation, newConstellationHandler(sources.tracker))
 
 	server := &http.Server{Addr: listenAddress, Handler: router}
@@ -479,12 +481,22 @@ func newServingHandler(serving *ServingTracker) http.HandlerFunc {
 	}
 }
 
-// newObstructionMapHandler serves RouteObstructionMap: Houston's own obstruction map, or enabled:false when tracking is off.
-func newObstructionMapHandler(obstruction *ObstructionMapper) http.HandlerFunc {
+// newObstructionMapHandler serves RouteObstructionMap: Houston's own map while tracking, else the dish's own map.
+func newObstructionMapHandler(obstruction *ObstructionMapper, dish ObstructionMapSource, timeout time.Duration) http.HandlerFunc {
 	return func(response http.ResponseWriter, request *http.Request) {
 		payload := ObstructionMapView{}
-		if obstruction != nil {
+		switch {
+		case obstruction != nil:
 			payload = obstruction.View(time.Now())
+		case dish != nil:
+			ctx, cancel := context.WithTimeout(request.Context(), timeout)
+			dishMap, err := dish.ObstructionMap(ctx)
+			cancel()
+			if err != nil {
+				log.Printf("obstruction map: reading the dish's map failed: %v", err)
+			} else if dishMap.Frame == obstructionFrameEarth {
+				payload = DishMapView(dishMap)
+			}
 		}
 		response.Header().Set("Content-Type", "application/json")
 		response.Header().Set("Cache-Control", "no-store")

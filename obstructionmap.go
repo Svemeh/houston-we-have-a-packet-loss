@@ -215,6 +215,25 @@ func (mapper *ObstructionMapper) View(now time.Time) ObstructionMapView {
 	return view
 }
 
+// DishMapView shows the dish's own map, which it keeps while tracking is off.
+func DishMapView(dishMap ObstructionMap) ObstructionMapView {
+	view := ObstructionMapView{Enabled: true, Rows: dishMap.Rows, Cols: dishMap.Cols, MaxThetaDeg: dishMap.MaxThetaDeg, MinCoverage: ObstructionMapMinCoverage}
+	var cells strings.Builder
+	cells.Grow(len(dishMap.SNR))
+	for _, snr := range dishMap.SNR {
+		switch {
+		case snr < 0:
+			cells.WriteByte('0')
+		case snr < ObstructedSNRBelow:
+			cells.WriteByte('2')
+		default:
+			cells.WriteByte('1')
+		}
+	}
+	view.Cells = cells.String()
+	return view
+}
+
 type savedCell struct {
 	Index      int     `json:"i"`
 	Clear      int     `json:"c"`
