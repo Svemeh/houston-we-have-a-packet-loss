@@ -63,11 +63,10 @@
     let added = 0;
     for (const slot of samples || []) {
       const key = slotKey(Date.parse(slot.slot_start));
-      if (!state.serving.has(key)) added++;
-      state.serving.set(key, {
-        matched: slot.status === "matched" && !!slot.best?.satellite,
-        satellite: slot.best?.satellite,
-      });
+      const next = { matched: slot.status === "matched" && !!slot.best?.satellite, satellite: slot.best?.satellite };
+      const prev = state.serving.get(key);
+      if (!prev || prev.matched !== next.matched || prev.satellite !== next.satellite) added++;
+      state.serving.set(key, next);
     }
     const cutoff = slotKey(Date.now() - Math.min(state.spanMs, MAX_BURST_RANGE_MS)) - SLOT_SECONDS;
     for (const key of state.serving.keys()) if (key < cutoff) state.serving.delete(key);
@@ -416,8 +415,13 @@
   const pollBursts = async () => {
     if (document.hidden) return;
     try {
-      const [payload, serving] = await Promise.all([fetchJson("/handovers?range=1m"), fetchJson("/servinghistory?range=1m").catch(() => null)]);
-      const addedSlots = serving ? addServing(serving.samples) : 0;
+      const [payload, serving, live] = await Promise.all([
+        fetchJson("/handovers?range=1m"),
+        fetchJson("/servinghistory?range=1m").catch(() => null),
+        fetchJson("/serving").catch(() => null),
+      ]);
+      let addedSlots = serving ? addServing(serving.samples) : 0;
+      if (live?.slot?.status === "matched") addedSlots += addServing([live.slot]);
       const newest = state.bursts.length ? state.bursts[state.bursts.length - 1].t : 0;
       const fresh = (payload.samples || []).map(normalizeBurst).filter((burst) => burst.t > newest);
       if (fresh.length) {
