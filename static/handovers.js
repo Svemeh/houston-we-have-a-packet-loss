@@ -456,7 +456,7 @@
   window.addEventListener("houston:diag-range", (event) => setRange(event.detail.spanMs));
   window.addEventListener("resize", redraw);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) pollBursts();
+    if (!document.hidden) loadBursts();
   });
 
   state.spanMs = Number(document.body.dataset.rangeMs) || state.spanMs;
