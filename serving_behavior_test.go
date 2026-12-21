@@ -416,29 +416,6 @@ func TestSkMatchArcWithoutCandidates(t *testing.T) {
 	}
 }
 
-// skMapSource serves one reading per ObstructionMap call; err entries fail that read.
-type skMapSource struct {
-	clearErr error
-	reads    []ObstructionMap
-	readErrs []error
-	cleared  int
-	read     int
-}
-
-func (source *skMapSource) ClearObstructionMap(context.Context) error {
-	source.cleared++
-	return source.clearErr
-}
-
-func (source *skMapSource) ObstructionMap(context.Context) (ObstructionMap, error) {
-	index := source.read
-	source.read++
-	if index < len(source.readErrs) && source.readErrs[index] != nil {
-		return ObstructionMap{}, source.readErrs[index]
-	}
-	return source.reads[min(index, len(source.reads)-1)], nil
-}
-
 // skArcMap draws a line of traced cells along row 40 of a 123x123 map.
 func skArcMap(cells int) ObstructionMap {
 	traced := blankMap(obstructionFrameEarth)
@@ -478,7 +455,7 @@ func TestSkObserveSlotMatchesATracedArc(t *testing.T) {
 		t.Fatalf("test geometry: only %d distinct cells", distinct)
 	}
 
-	slot, ok := testServingTracker(&skMapSource{reads: reads}, sky, start).observeSlot(context.Background(), start)
+	slot, ok := testServingTracker(&fakeMapSource{reads: reads}, sky, start).observeSlot(context.Background(), start)
 	if !ok {
 		t.Fatal("slot cut short")
 	}
@@ -525,24 +502,24 @@ func TestSkObserveSlotOutcomes(t *testing.T) {
 	cases := []struct {
 		name       string
 		sky        *SkyTracker
-		source     *skMapSource
+		source     *fakeMapSource
 		wantStatus string
 		wantError  string
 		wantPixels int
 		wantArcMs  []int
 		wantReads  int
 	}{
-		{name: "every read fails", sky: located, source: &skMapSource{reads: []ObstructionMap{skArcMap(10)}, readErrs: failEvery},
+		{name: "every read fails", sky: located, source: &fakeMapSource{reads: []ObstructionMap{skArcMap(10)}, readErrs: failEvery},
 			wantStatus: ServingError, wantError: "read timed out", wantReads: ServingReadsPerSlot},
-		{name: "only the last read works", sky: located, source: &skMapSource{reads: []ObstructionMap{skArcMap(6)}, readErrs: failAllButLast},
+		{name: "only the last read works", sky: located, source: &fakeMapSource{reads: []ObstructionMap{skArcMap(6)}, readErrs: failAllButLast},
 			wantStatus: ServingNoElements, wantPixels: 6, wantArcMs: []int{13800, 13800, 13800, 13800, 13800, 13800}, wantReads: ServingReadsPerSlot},
-		{name: "four pixels are too few", sky: located, source: &skMapSource{reads: []ObstructionMap{skArcMap(4)}},
+		{name: "four pixels are too few", sky: located, source: &fakeMapSource{reads: []ObstructionMap{skArcMap(4)}},
 			wantStatus: ServingFewPixels, wantPixels: 4, wantArcMs: []int{800, 800, 800, 800}, wantReads: ServingReadsPerSlot},
-		{name: "five pixels but no location", sky: unlocated, source: &skMapSource{reads: []ObstructionMap{skArcMap(5)}},
+		{name: "five pixels but no location", sky: unlocated, source: &fakeMapSource{reads: []ObstructionMap{skArcMap(5)}},
 			wantStatus: ServingNoLocation, wantPixels: 5, wantArcMs: []int{800, 800, 800, 800, 800}, wantReads: ServingReadsPerSlot},
-		{name: "arc stamped by first sighting", sky: located, source: &skMapSource{reads: growing},
+		{name: "arc stamped by first sighting", sky: located, source: &fakeMapSource{reads: growing},
 			wantStatus: ServingNoElements, wantPixels: 7, wantArcMs: []int{800, 2800, 4800, 4800, 4800, 4800, 4800}, wantReads: ServingReadsPerSlot},
-		{name: "clear fails", sky: located, source: &skMapSource{clearErr: errors.New("busy"), reads: []ObstructionMap{skArcMap(10)}},
+		{name: "clear fails", sky: located, source: &fakeMapSource{clearErr: errors.New("busy"), reads: []ObstructionMap{skArcMap(10)}},
 			wantStatus: ServingError, wantError: "busy", wantReads: 0},
 	}
 	for _, c := range cases {
@@ -570,7 +547,7 @@ func TestSkObserveSlotStopsWithContext(t *testing.T) {
 	start := time.Unix(1793488482, 0)
 	sky := NewSkyTracker(Observer{LatitudeDeg: 60.2, LongitudeDeg: 12.1}, LocationFromSettings)
 
-	source := &skMapSource{reads: []ObstructionMap{skArcMap(10)}}
+	source := &fakeMapSource{reads: []ObstructionMap{skArcMap(10)}}
 	tracker := testServingTracker(source, sky, start)
 	sleeps := 0
 	tracker.sleep = func(context.Context, time.Duration) bool { sleeps++; return sleeps < 4 }
@@ -583,7 +560,7 @@ func TestSkObserveSlotStopsWithContext(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	refusing := &skMapSource{clearErr: context.Canceled, reads: []ObstructionMap{skArcMap(10)}}
+	refusing := &fakeMapSource{clearErr: context.Canceled, reads: []ObstructionMap{skArcMap(10)}}
 	if slot, ok := testServingTracker(refusing, sky, start).observeSlot(cancelled, start); ok {
 		t.Errorf("clear failed because ctx ended, but the slot counts: %+v", slot)
 	}
@@ -647,7 +624,7 @@ func TestSkNewServingTrackerMeasuresFloorFromPriorSlots(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			sky := NewSkyTracker(Observer{}, "")
-			NewServingTracker(&skMapSource{}, sky, nil, time.Second, c.prior, nil)
+			NewServingTracker(&fakeMapSource{}, sky, nil, time.Second, c.prior, nil)
 			snapshot := sky.Snapshot(time.Now())
 			if got := sky.ServiceFloor(); got != c.wantFloor || snapshot.ServiceFloorMeasured != c.wantMeasured {
 				t.Errorf("floor %v measured %v, want %v measured %v", got, snapshot.ServiceFloorMeasured, c.wantFloor, c.wantMeasured)
@@ -664,19 +641,19 @@ func TestSkServingTrackerRun(t *testing.T) {
 
 	cases := []struct {
 		name        string
-		source      *skMapSource
+		source      *fakeMapSource
 		sleepsAllow int
 		cancelled   bool
 		wantStarts  []time.Time
 		wantStatus  string
 	}{
-		{name: "two slots then stop", source: &skMapSource{reads: []ObstructionMap{skArcMap(2)}}, sleepsAllow: 2 * sleepsPerSlot,
+		{name: "two slots then stop", source: &fakeMapSource{reads: []ObstructionMap{skArcMap(2)}}, sleepsAllow: 2 * sleepsPerSlot,
 			wantStarts: []time.Time{firstSlot, secondSlot}, wantStatus: ServingFewPixels},
-		{name: "stopped before the first slot", source: &skMapSource{reads: []ObstructionMap{skArcMap(2)}}, sleepsAllow: 0},
-		{name: "stopped mid-slot", source: &skMapSource{reads: []ObstructionMap{skArcMap(2)}}, sleepsAllow: 5},
-		{name: "clear errors are logged as slots", source: &skMapSource{clearErr: errors.New("busy")}, sleepsAllow: 2,
+		{name: "stopped before the first slot", source: &fakeMapSource{reads: []ObstructionMap{skArcMap(2)}}, sleepsAllow: 0},
+		{name: "stopped mid-slot", source: &fakeMapSource{reads: []ObstructionMap{skArcMap(2)}}, sleepsAllow: 5},
+		{name: "clear errors are logged as slots", source: &fakeMapSource{clearErr: errors.New("busy")}, sleepsAllow: 2,
 			wantStarts: []time.Time{firstSlot, secondSlot}, wantStatus: ServingError},
-		{name: "clear fails because ctx ended", source: &skMapSource{clearErr: context.Canceled}, sleepsAllow: 100, cancelled: true},
+		{name: "clear fails because ctx ended", source: &fakeMapSource{clearErr: context.Canceled}, sleepsAllow: 100, cancelled: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

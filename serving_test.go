@@ -170,9 +170,12 @@ func TestClassifyMatch(t *testing.T) {
 	}
 }
 
+// fakeMapSource serves one reading per ObstructionMap call, the last one
+// repeating; a non-nil readErrs entry fails that read instead.
 type fakeMapSource struct {
 	clearErr error
 	reads    []ObstructionMap
+	readErrs []error
 	cleared  int
 	read     int
 }
@@ -183,9 +186,12 @@ func (source *fakeMapSource) ClearObstructionMap(context.Context) error {
 }
 
 func (source *fakeMapSource) ObstructionMap(context.Context) (ObstructionMap, error) {
-	reading := source.reads[min(source.read, len(source.reads)-1)]
+	index := source.read
 	source.read++
-	return reading, nil
+	if index < len(source.readErrs) && source.readErrs[index] != nil {
+		return ObstructionMap{}, source.readErrs[index]
+	}
+	return source.reads[min(index, len(source.reads)-1)], nil
 }
 
 func blankMap(frame int) ObstructionMap {
