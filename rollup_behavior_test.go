@@ -328,7 +328,7 @@ func TestRollupLoopWritesCompleteHours(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			rollupLoop(ctx, hopsPath, dishPath, handoverPath, rollupLog, rollupPath)
+			rollupLoop(ctx, RollupInterval, hopsPath, dishPath, handoverPath, rollupLog, rollupPath)
 
 			if time.Now().Truncate(time.Hour) != thisHour {
 				t.Skip("the hour turned over mid-test")

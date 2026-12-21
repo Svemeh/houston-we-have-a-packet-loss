@@ -178,7 +178,8 @@ type trackedSatellite struct {
 // SkyTracker holds the current element set, propagates it on a tick, and fans
 // each snapshot out to connected browsers.
 type SkyTracker struct {
-	httpClient *http.Client
+	httpClient   *http.Client
+	tickInterval time.Duration
 
 	mutex             sync.RWMutex
 	observer          Observer
@@ -203,6 +204,7 @@ func NewSkyTracker(observer Observer, locationSource string) *SkyTracker {
 		observer:       observer,
 		locationSource: locationSource,
 		httpClient:     &http.Client{Timeout: TLEFetchTimeout},
+		tickInterval:   SkyTickInterval,
 		subscribers:    make(map[chan SkySnapshot]struct{}),
 		// Until the dish reports in, aim straight up and say so.
 		coneElevationDeg: 90,
@@ -281,7 +283,7 @@ func angularSeparation(azimuthA, elevationA, azimuthB, elevationB float64) float
 func (tracker *SkyTracker) Run(ctx context.Context) {
 	go tracker.refreshLoop(ctx)
 
-	ticker := time.NewTicker(SkyTickInterval)
+	ticker := time.NewTicker(tracker.tickInterval)
 	defer ticker.Stop()
 	for {
 		select {

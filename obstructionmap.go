@@ -42,8 +42,9 @@ type ObstructionStatus struct {
 
 // ObstructionMapper merges the cells the dish traces each slot into one map, so obstruction survives the per-slot clears.
 type ObstructionMapper struct {
-	path  string
-	floor func() float64
+	path         string
+	floor        func() float64
+	saveInterval time.Duration
 
 	mutex          sync.Mutex
 	rows, cols     int
@@ -57,7 +58,7 @@ type ObstructionMapper struct {
 
 // LoadObstructionMapper reads the saved map; a missing or unreadable file starts an empty one.
 func LoadObstructionMapper(path string, floor func() float64) *ObstructionMapper {
-	mapper := &ObstructionMapper{path: path, floor: floor}
+	mapper := &ObstructionMapper{path: path, floor: floor, saveInterval: ObstructionMapSaveInterval}
 	if err := mapper.load(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Printf("obstruction map: starting empty, could not read %s: %v", path, err)
 	}
@@ -303,9 +304,9 @@ func (mapper *ObstructionMapper) load() error {
 	return nil
 }
 
-// Run saves the map every ObstructionMapSaveInterval until ctx ends; main saves once more on exit.
+// Run saves the map every saveInterval until ctx ends; main saves once more on exit.
 func (mapper *ObstructionMapper) Run(ctx context.Context) {
-	ticker := time.NewTicker(ObstructionMapSaveInterval)
+	ticker := time.NewTicker(mapper.saveInterval)
 	defer ticker.Stop()
 	for {
 		select {

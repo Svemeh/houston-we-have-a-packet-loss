@@ -162,8 +162,8 @@ func main() {
 		dishMapSource, _ = collector.(ObstructionMapSource)
 	}
 
-	go pollLoop(ctx, collector, hub, logFile, tracker, obstructionMapper)
-	go pruneLoop(ctx, logFile, hopsLogFile, outageLogFile, handoverLogFile, servingLogFile)
+	go pollLoop(ctx, DefaultPollInterval, collector, hub, logFile, tracker, obstructionMapper)
+	go pruneLoop(ctx, LogPruneInterval, logFile, hopsLogFile, outageLogFile, handoverLogFile, servingLogFile)
 	go tracker.Run(ctx)
 	go relayHopTarget(ctx, hopsHub, pingHub, HopEndTarget)
 	if !*noHops {
@@ -176,10 +176,10 @@ func main() {
 		go hopPinger.Run(ctx)
 		go popProber.KeepCurrent(ctx, hopPinger)
 		go NewHandoverProber(HandoverBurstTarget, handoverLogFile).Run(ctx)
-		go rollupLoop(ctx, *hopsLogPath, *logPath, *handoverLogPath, rollupLogFile, *rollupLogPath)
+		go rollupLoop(ctx, RollupInterval, *hopsLogPath, *logPath, *handoverLogPath, rollupLogFile, *rollupLogPath)
 	}
 	if outageSource, ok := collector.(OutageSource); ok {
-		go outageLoop(ctx, outageSource, outageLogFile, *outageLogPath)
+		go outageLoop(ctx, OutagePollInterval, outageSource, outageLogFile, *outageLogPath)
 	} else {
 		log.Print("dish outages: not available from this collector, not polling")
 	}
@@ -220,9 +220,9 @@ func main() {
 	}
 }
 
-// pollLoop polls the dish every second; obstruction is nil unless Houston's own obstruction map replaces the dish's readings.
-func pollLoop(ctx context.Context, collector TelemetryCollector, hub *Hub[TelemetrySample], logFile *LogFile[TelemetrySample], tracker *SkyTracker, obstruction *ObstructionMapper) {
-	ticker := time.NewTicker(DefaultPollInterval)
+// pollLoop polls the dish every interval; obstruction is nil unless Houston's own obstruction map replaces the dish's readings.
+func pollLoop(ctx context.Context, interval time.Duration, collector TelemetryCollector, hub *Hub[TelemetrySample], logFile *LogFile[TelemetrySample], tracker *SkyTracker, obstruction *ObstructionMapper) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	loggedBoresight := false
@@ -272,8 +272,8 @@ type prunable interface {
 }
 
 // pruneLoop prunes each log file to defined size in consts.go "LogRetention"
-func pruneLoop(ctx context.Context, logFiles ...prunable) {
-	ticker := time.NewTicker(LogPruneInterval)
+func pruneLoop(ctx context.Context, interval time.Duration, logFiles ...prunable) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	prune := func() {

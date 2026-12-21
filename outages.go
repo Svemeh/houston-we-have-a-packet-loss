@@ -172,11 +172,11 @@ func dishTimeToTime(timestampNs int64, now time.Time) time.Time {
 	return asUnix.Add((gpsEpochUnixSeconds - gpsLeapSeconds) * time.Second)
 }
 
-// outageLoop polls the dish's outage list every OutagePollInterval and appends
+// outageLoop polls the dish's outage list every interval and appends
 // outages it hasn't logged before. The dish repeats its whole list on every
 // call, so dedupe is by start timestamp, seeded from the log at startup.
-func outageLoop(ctx context.Context, source OutageSource, logFile *LogFile[DishOutage], logPath string) {
-	ticker := time.NewTicker(OutagePollInterval)
+func outageLoop(ctx context.Context, interval time.Duration, source OutageSource, logFile *LogFile[DishOutage], logPath string) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	logged := make(map[int64]time.Time)

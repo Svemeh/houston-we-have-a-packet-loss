@@ -26,6 +26,7 @@ type fastProbeResult struct {
 
 type FastProbe struct {
 	target    string
+	interval  time.Duration
 	probe     func(ctx context.Context, timeout time.Duration) PingSample
 	now       func() time.Time
 	sleep     func(ctx context.Context, wait time.Duration) bool
@@ -35,11 +36,11 @@ type FastProbe struct {
 }
 
 func NewFastProbe(target string, probe func(ctx context.Context, timeout time.Duration) PingSample) *FastProbe {
-	return &FastProbe{target: target, probe: probe, now: time.Now, sleep: sleepContext}
+	return &FastProbe{target: target, interval: FastProbeInterval, probe: probe, now: time.Now, sleep: sleepContext}
 }
 
 func (fast *FastProbe) Run(ctx context.Context) {
-	ticker := time.NewTicker(FastProbeInterval)
+	ticker := time.NewTicker(fast.interval)
 	defer ticker.Stop()
 	for {
 		select {

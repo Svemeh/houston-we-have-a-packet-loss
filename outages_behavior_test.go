@@ -207,7 +207,7 @@ func TestOutageLoopAppendsNewSettledOutages(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		outageLoop(ctx, source, logFile, logPath)
+		outageLoop(ctx, OutagePollInterval, source, logFile, logPath)
 		close(done)
 	}()
 	prEventually(t, "the sentinel outage in the log", func() bool {
@@ -245,7 +245,7 @@ func TestOutageLoopLogsPollErrorAndWritesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		outageLoop(ctx, source, logFile, logPath)
+		outageLoop(ctx, OutagePollInterval, source, logFile, logPath)
 		close(done)
 	}()
 	prEventually(t, "the poll error in the log", func() bool {
@@ -272,7 +272,7 @@ func TestOutageLoopDropsAPollCancelledMidway(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		outageLoop(ctx, source, logFile, logPath)
+		outageLoop(ctx, OutagePollInterval, source, logFile, logPath)
 		close(done)
 	}()
 	select {

@@ -64,7 +64,7 @@ func TestPollLoopImmediatePoll(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // the immediate poll still runs
 			before := time.Now()
-			pollLoop(ctx, c.collector, hub, logFile, tracker, nil)
+			pollLoop(ctx, DefaultPollInterval, c.collector, hub, logFile, tracker, nil)
 
 			lines := prReadLog[TelemetrySample](t, logPath)
 			if len(lines) != 1 {
@@ -130,7 +130,7 @@ func TestPruneLoopPrunesEveryLogOnStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	before := time.Now()
-	pruneLoop(ctx, failing, healthy)
+	pruneLoop(ctx, LogPruneInterval, failing, healthy)
 	after := time.Now()
 
 	for name, prunable := range map[string]*prPrunable{"failing": failing, "healthy": healthy} {
