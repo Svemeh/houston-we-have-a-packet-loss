@@ -188,54 +188,39 @@ type HopBucketStats struct {
 // the other downsamplers, buckets are cut by time so a stretch with no samples
 // stays a gap, and RTT keeps the peak rather than the mean.
 func DownsampleHops(samples []HopSample, windowStart, windowEnd time.Time, maxPoints int) ([]HopBucket, time.Duration) {
-	bucketWidth := time.Duration(0) // zero: one bucket per sample
-	if windowSpan := windowEnd.Sub(windowStart); maxPoints > 0 && len(samples) > maxPoints && windowSpan > 0 {
-		bucketWidth = windowSpan / time.Duration(maxPoints)
-	}
-
-	buckets := make([]HopBucket, 0, min(len(samples), maxPoints+1))
-	currentBucketIndex := int64(-1)
-
-	for sampleIndex, sample := range samples {
-		bucketIndex := int64(sampleIndex)
-		if bucketWidth > 0 {
-			bucketIndex = int64(sample.Timestamp.Sub(windowStart) / bucketWidth)
-		}
-		if bucketIndex != currentBucketIndex {
-			buckets = append(buckets, HopBucket{
-				Timestamp: sample.Timestamp,
-				Hops:      make(map[string]HopBucketStats, len(sample.Hops)),
-			})
-			currentBucketIndex = bucketIndex
-		}
-
-		bucket := &buckets[len(buckets)-1]
-		for target, result := range sample.Hops {
-			stats := bucket.Hops[target]
-			probesSent, probesLost := result.Probes()
-			stats.Sent += probesSent
-			stats.Lost += probesLost
-			if result.PoPUp != nil {
-				stats.Pairs++
-				if !*result.PoPUp {
-					stats.PairPoPLost++
+	groups, bucketWidth := splitByTime(samples, windowStart, windowEnd, maxPoints)
+	buckets := make([]HopBucket, 0, len(groups))
+	for _, group := range groups {
+		first := group.samples[0]
+		bucket := HopBucket{Timestamp: first.Timestamp, Hops: make(map[string]HopBucketStats, len(first.Hops))}
+		for _, sample := range group.samples {
+			for target, result := range sample.Hops {
+				stats := bucket.Hops[target]
+				probesSent, probesLost := result.Probes()
+				stats.Sent += probesSent
+				stats.Lost += probesLost
+				if result.PoPUp != nil {
+					stats.Pairs++
+					if !*result.PoPUp {
+						stats.PairPoPLost++
+					}
 				}
-			}
-			if probesLost > 0 {
-				stats.LossSeconds++
-				if result.PoPUp != nil && *result.PoPUp {
-					stats.LostPoPUp++
-				} else if result.PoPUp != nil {
-					stats.LostPoPDown++
+				if probesLost > 0 {
+					stats.LossSeconds++
+					if result.PoPUp != nil && *result.PoPUp {
+						stats.LostPoPUp++
+					} else if result.PoPUp != nil {
+						stats.LostPoPDown++
+					}
 				}
+				if !result.Lost && result.RTTMs > stats.MaxRTTMs {
+					stats.MaxRTTMs = result.RTTMs
+				}
+				bucket.Hops[target] = stats
 			}
-			if !result.Lost && result.RTTMs > stats.MaxRTTMs {
-				stats.MaxRTTMs = result.RTTMs
-			}
-			bucket.Hops[target] = stats
 		}
+		buckets = append(buckets, bucket)
 	}
-
 	if bucketWidth == 0 {
 		bucketWidth = PingInterval
 	}

@@ -328,6 +328,37 @@ func scanLogTail[T Timestamped](logPath string, oldestWanted time.Time, maxTailB
 	return samples, didSeek, scanner.Err()
 }
 
+// timeBucket is a run of consecutive samples that fall in the same bucket.
+type timeBucket[S any] struct {
+	index   int64
+	samples []S
+}
+
+// splitByTime cuts samples into time buckets so that at most maxPoints come
+// out. Buckets are cut by time, not by count, so a stretch with no samples
+// stays a gap. A zero width means no cutting: one bucket per sample.
+func splitByTime[S Timestamped](samples []S, windowStart, windowEnd time.Time, maxPoints int) ([]timeBucket[S], time.Duration) {
+	width := time.Duration(0)
+	if span := windowEnd.Sub(windowStart); maxPoints > 0 && len(samples) > maxPoints && span > 0 {
+		width = span / time.Duration(maxPoints)
+	}
+	var buckets []timeBucket[S]
+	start := 0
+	for i, sample := range samples {
+		index := int64(i)
+		if width > 0 {
+			index = int64(sample.SampleTime().Sub(windowStart) / width)
+		}
+		if len(buckets) > 0 && buckets[len(buckets)-1].index == index {
+			buckets[len(buckets)-1].samples = samples[start : i+1]
+			continue
+		}
+		buckets = append(buckets, timeBucket[S]{index: index, samples: samples[i : i+1]})
+		start = i
+	}
+	return buckets, width
+}
+
 // DownsampleWorstCase collapses samples into at most maxPoints time buckets,
 // keeping the worst reading in each, and reports the resulting bucket width.
 //
@@ -341,32 +372,20 @@ func scanLogTail[T Timestamped](logPath string, oldestWanted time.Time, maxTailB
 // a 24h chart showing 400 ms is saying "something touched 400 ms in that
 // bucket", not "latency was 400 ms".
 func DownsampleWorstCase(samples []TelemetrySample, windowStart, windowEnd time.Time, maxPoints int) ([]TelemetrySample, time.Duration) {
-	windowSpan := windowEnd.Sub(windowStart)
-	if maxPoints <= 0 || len(samples) <= maxPoints || windowSpan <= 0 {
+	groups, bucketWidth := splitByTime(samples, windowStart, windowEnd, maxPoints)
+	if bucketWidth == 0 {
 		return samples, DefaultPollInterval
 	}
-	bucketWidth := windowSpan / time.Duration(maxPoints)
-	if bucketWidth <= 0 {
-		return samples, DefaultPollInterval
-	}
-
-	downsampled := make([]TelemetrySample, 0, maxPoints+1)
-	worstInBucket := TelemetrySample{}
-	currentBucketIndex := int64(-1)
-
-	for _, sample := range samples {
-		bucketIndex := int64(sample.Timestamp.Sub(windowStart) / bucketWidth)
-		if bucketIndex != currentBucketIndex {
-			if currentBucketIndex >= 0 {
-				downsampled = append(downsampled, worstInBucket)
-			}
-			worstInBucket, currentBucketIndex = sample, bucketIndex
-			continue
+	downsampled := make([]TelemetrySample, 0, len(groups))
+	for _, group := range groups {
+		if group.index < 0 {
+			continue // a bucket before windowStart is left out
 		}
-		worstInBucket = mergeWorstCase(worstInBucket, sample)
-	}
-	if currentBucketIndex >= 0 {
-		downsampled = append(downsampled, worstInBucket)
+		worst := group.samples[0]
+		for _, sample := range group.samples[1:] {
+			worst = mergeWorstCase(worst, sample)
+		}
+		downsampled = append(downsampled, worst)
 	}
 	return downsampled, bucketWidth
 }

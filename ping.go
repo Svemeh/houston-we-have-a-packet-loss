@@ -124,32 +124,20 @@ type PingBucket struct {
 // DownsampleWorstCase, buckets are cut by time so an outage with no records
 // stays a gap, and RTT keeps the peak rather than the mean.
 func DownsamplePing(samples []PingSample, windowStart, windowEnd time.Time, maxPoints int) ([]PingBucket, time.Duration) {
-	bucketWidth := time.Duration(0) // zero: one bucket per sample
-	if windowSpan := windowEnd.Sub(windowStart); maxPoints > 0 && len(samples) > maxPoints && windowSpan > 0 {
-		bucketWidth = windowSpan / time.Duration(maxPoints)
+	groups, bucketWidth := splitByTime(samples, windowStart, windowEnd, maxPoints)
+	buckets := make([]PingBucket, 0, len(groups))
+	for _, group := range groups {
+		bucket := PingBucket{Timestamp: group.samples[0].Timestamp}
+		for _, sample := range group.samples {
+			bucket.Sent++
+			if sample.Lost {
+				bucket.Lost++
+			} else if sample.RTTMs > bucket.MaxRTTMs {
+				bucket.MaxRTTMs = sample.RTTMs
+			}
+		}
+		buckets = append(buckets, bucket)
 	}
-
-	buckets := make([]PingBucket, 0, min(len(samples), maxPoints+1))
-	currentBucketIndex := int64(-1)
-
-	for sampleIndex, sample := range samples {
-		bucketIndex := int64(sampleIndex)
-		if bucketWidth > 0 {
-			bucketIndex = int64(sample.Timestamp.Sub(windowStart) / bucketWidth)
-		}
-		if bucketIndex != currentBucketIndex {
-			buckets = append(buckets, PingBucket{Timestamp: sample.Timestamp})
-			currentBucketIndex = bucketIndex
-		}
-		bucket := &buckets[len(buckets)-1]
-		bucket.Sent++
-		if sample.Lost {
-			bucket.Lost++
-		} else if sample.RTTMs > bucket.MaxRTTMs {
-			bucket.MaxRTTMs = sample.RTTMs
-		}
-	}
-
 	if bucketWidth == 0 {
 		bucketWidth = PingInterval
 	}
