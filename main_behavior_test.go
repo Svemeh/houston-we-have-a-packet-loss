@@ -192,7 +192,7 @@ func TestRunConnectivityCheckOutput(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var err error
 			output := prCaptureFile(t, &os.Stdout, func() {
-				err = runConnectivityCheck(&prCollector{sample: c.sample}, time.Second)
+				err = runConnectivityCheck(os.Stdout, &prCollector{sample: c.sample}, time.Second)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -208,7 +208,7 @@ func TestRunConnectivityCheckOutput(t *testing.T) {
 		unreachable := errors.New("unreachable")
 		var err error
 		output := prCaptureFile(t, &os.Stdout, func() {
-			err = runConnectivityCheck(&prCollector{err: unreachable}, time.Second)
+			err = runConnectivityCheck(os.Stdout, &prCollector{err: unreachable}, time.Second)
 		})
 		if !errors.Is(err, unreachable) || output != "" {
 			t.Errorf("got %v and %q, want the error and no output", err, output)
@@ -217,7 +217,7 @@ func TestRunConnectivityCheckOutput(t *testing.T) {
 
 	t.Run("the poll gets the timeout as its deadline", func(t *testing.T) {
 		collector := &prCollector{}
-		prCaptureFile(t, &os.Stdout, func() { _ = runConnectivityCheck(collector, 3*time.Second) })
+		prCaptureFile(t, &os.Stdout, func() { _ = runConnectivityCheck(os.Stdout, collector, 3*time.Second) })
 		deadline, ok := collector.ctxs[0].Deadline()
 		if until := time.Until(deadline); !ok || until > 3*time.Second || until < 2*time.Second {
 			t.Errorf("deadline in %v (set %v), want about 3s", until, ok)
@@ -228,7 +228,7 @@ func TestRunConnectivityCheckOutput(t *testing.T) {
 func TestRunPingCheckReportsAnUnpingableTarget(t *testing.T) {
 	// An empty address fails before any socket is opened.
 	var reached bool
-	output := prCaptureFile(t, &os.Stderr, func() { reached = runPingCheck("") })
+	output := prCaptureFile(t, &os.Stderr, func() { reached = runPingCheck(os.Stdout, os.Stderr, "") })
 	if reached {
 		t.Error("runPingCheck(\"\") = true, want false")
 	}
