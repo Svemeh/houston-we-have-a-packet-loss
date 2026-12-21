@@ -187,7 +187,7 @@ type SkyTracker struct {
 	elements          []trackedSatellite
 	catalogCount      int
 	elementsFetchedAt time.Time
-	subscribers       map[chan SkySnapshot]struct{}
+	hub               *Hub[SkySnapshot] // no retention: the next tick is at most SkyTickInterval away
 
 	// Boresight as last reported by the dish. Written by pollLoop, read on
 	// every tick. haveBoresight stays false until the first successful poll,
@@ -205,7 +205,7 @@ func NewSkyTracker(observer Observer, locationSource string) *SkyTracker {
 		locationSource: locationSource,
 		httpClient:     &http.Client{Timeout: TLEFetchTimeout},
 		tickInterval:   SkyTickInterval,
-		subscribers:    make(map[chan SkySnapshot]struct{}),
+		hub:            newSkyHub(),
 		// Until the dish reports in, aim straight up and say so.
 		coneElevationDeg: 90,
 	}
@@ -735,43 +735,18 @@ func roundTo(value float64, decimals int) float64 {
 	return math.Round(value*scale) / scale
 }
 
-func (tracker *SkyTracker) hasSubscribers() bool {
-	tracker.mutex.RLock()
-	defer tracker.mutex.RUnlock()
-	return len(tracker.subscribers) > 0
+func newSkyHub() *Hub[SkySnapshot] {
+	hub := NewHub[SkySnapshot](0)
+	hub.queueDepth = skySubscriberQueueDepth
+	return hub
 }
 
-func (tracker *SkyTracker) broadcast(snapshot SkySnapshot) {
-	tracker.mutex.RLock()
-	currentSubscribers := make([]chan SkySnapshot, 0, len(tracker.subscribers))
-	for subscriber := range tracker.subscribers {
-		currentSubscribers = append(currentSubscribers, subscriber)
-	}
-	tracker.mutex.RUnlock()
+func (tracker *SkyTracker) hasSubscribers() bool { return tracker.hub.hasSubscribers() }
 
-	for _, subscriber := range currentSubscribers {
-		select {
-		case subscriber <- snapshot:
-		default: // a browser that can't keep up misses this tick, not the next
-		}
-	}
-}
+func (tracker *SkyTracker) broadcast(snapshot SkySnapshot) { tracker.hub.PublishSample(snapshot) }
 
-// Subscribe hands back a snapshot stream and the function to detach. There is
-// no backfill: the next tick is at most SkyTickInterval away.
+// Subscribe hands back a snapshot stream and the function to detach.
 func (tracker *SkyTracker) Subscribe() (stream <-chan SkySnapshot, unsubscribe func()) {
-	tracker.mutex.Lock()
-	defer tracker.mutex.Unlock()
-
-	subscriber := make(chan SkySnapshot, skySubscriberQueueDepth)
-	tracker.subscribers[subscriber] = struct{}{}
-
-	return subscriber, func() {
-		tracker.mutex.Lock()
-		if _, stillSubscribed := tracker.subscribers[subscriber]; stillSubscribed {
-			delete(tracker.subscribers, subscriber)
-			close(subscriber)
-		}
-		tracker.mutex.Unlock()
-	}
+	stream, _, unsubscribe = tracker.hub.Subscribe()
+	return stream, unsubscribe
 }

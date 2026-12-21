@@ -13,6 +13,7 @@ type Hub[T any] struct {
 	recentSamples      []T                 // ring buffer, chronological order
 	maxRetainedSamples int                 // how many samples recentSamples holds
 	subscribers        map[chan T]struct{} // one channel per connected browser
+	queueDepth         int                 // how far one browser may fall behind
 }
 
 func NewHub[T any](maxRetainedSamples int) *Hub[T] {
@@ -20,7 +21,14 @@ func NewHub[T any](maxRetainedSamples int) *Hub[T] {
 		recentSamples:      make([]T, 0, maxRetainedSamples),
 		maxRetainedSamples: maxRetainedSamples,
 		subscribers:        make(map[chan T]struct{}),
+		queueDepth:         subscriberQueueDepth,
 	}
+}
+
+func (hub *Hub[T]) hasSubscribers() bool {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	return len(hub.subscribers) > 0
 }
 
 // SeedHistory pre-fills the rolling history, normally from the log file at startup.
@@ -60,7 +68,7 @@ func (hub *Hub[T]) Subscribe() (stream <-chan T, backfill []T, unsubscribe func(
 	hub.mutex.Lock()
 	defer hub.mutex.Unlock()
 
-	subscriber := make(chan T, subscriberQueueDepth)
+	subscriber := make(chan T, hub.queueDepth)
 	hub.subscribers[subscriber] = struct{}{}
 
 	snapshot := make([]T, len(hub.recentSamples))

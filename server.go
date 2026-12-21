@@ -256,37 +256,10 @@ func newHistoryHandler[S Timestamped, P any](source SampleSource[S], downsample 
 	}
 }
 
+// newSkyStreamHandler serves RouteSkyEvents. The sky hub keeps no history, so
+// there is never a backfill.
 func newSkyStreamHandler(tracker *SkyTracker) http.HandlerFunc {
-	return func(response http.ResponseWriter, request *http.Request) {
-		flusher, canFlush := response.(http.Flusher)
-		if !canFlush {
-			http.Error(response, "streaming unsupported", http.StatusInternalServerError)
-			return
-		}
-		response.Header().Set("Content-Type", "text/event-stream")
-		response.Header().Set("Cache-Control", "no-cache")
-		response.Header().Set("Connection", "keep-alive")
-
-		snapshotStream, unsubscribe := tracker.Subscribe()
-		defer unsubscribe()
-
-		for {
-			select {
-			case <-request.Context().Done():
-				return
-			case snapshot, streamOpen := <-snapshotStream:
-				if !streamOpen {
-					return
-				}
-				payload, err := json.Marshal(snapshot)
-				if err != nil {
-					continue
-				}
-				fmt.Fprintf(response, "data: %s\n\n", payload)
-				flusher.Flush()
-			}
-		}
-	}
+	return newSampleStreamHandler(tracker.hub)
 }
 
 // parseRange is time.ParseDuration plus a day suffix, which it has no unit for
