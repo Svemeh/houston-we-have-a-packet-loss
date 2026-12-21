@@ -199,8 +199,7 @@ type probeRequest struct {
 
 func (prober *PopProber) probe(ctx context.Context, ttl int) (net.IP, time.Duration, error) {
 	seq := int(prober.seq.Add(1) & 0xffff)
-	message := icmp.Message{Type: ipv4.ICMPTypeEcho, Body: &icmp.Echo{ID: prober.id, Seq: seq, Data: []byte(AppName)}}
-	packet, err := message.Marshal(nil)
+	packet, err := prober.echoPacket(seq, []byte(AppName))
 	if err != nil {
 		return nil, 0, err
 	}
