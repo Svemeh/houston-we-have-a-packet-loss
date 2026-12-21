@@ -81,35 +81,20 @@ func (collector *StarlinkCollector) CollectOutages(ctx context.Context) ([]DishO
 
 // readOutages pulls every outage out of a history message's unknown fields.
 func readOutages(history *device.DishGetHistoryResponse, now time.Time) ([]DishOutage, error) {
-	unknown := history.ProtoReflect().GetUnknown()
 	var outages []DishOutage
-
-	for len(unknown) > 0 {
-		fieldNumber, wireType, tagLength := protowire.ConsumeTag(unknown)
-		if tagLength < 0 {
-			return nil, protowire.ParseError(tagLength)
+	for f, err := range protoFields(history.ProtoReflect().GetUnknown()) {
+		if err != nil {
+			return nil, err
 		}
-		unknown = unknown[tagLength:]
-
-		if fieldNumber == fieldHistoryOutages && wireType == protowire.BytesType {
-			message, messageLength := protowire.ConsumeBytes(unknown)
-			if messageLength < 0 {
-				return nil, protowire.ParseError(messageLength)
-			}
-			outage, err := parseOutage(message, now)
-			if err != nil {
-				return nil, err
-			}
-			outages = append(outages, outage)
-			unknown = unknown[messageLength:]
+		if f.number != fieldHistoryOutages || f.wireType != protowire.BytesType {
 			continue
 		}
-
-		skipLength := protowire.ConsumeFieldValue(fieldNumber, wireType, unknown)
-		if skipLength < 0 {
-			return nil, protowire.ParseError(skipLength)
+		message, _ := protowire.ConsumeBytes(f.value)
+		outage, err := parseOutage(message, now)
+		if err != nil {
+			return nil, err
 		}
-		unknown = unknown[skipLength:]
+		outages = append(outages, outage)
 	}
 	return outages, nil
 }
@@ -119,37 +104,24 @@ func parseOutage(message []byte, now time.Time) (DishOutage, error) {
 	var cause, durationNs uint64
 	outage := DishOutage{}
 
-	for len(message) > 0 {
-		fieldNumber, wireType, tagLength := protowire.ConsumeTag(message)
-		if tagLength < 0 {
-			return DishOutage{}, protowire.ParseError(tagLength)
+	for f, err := range protoFields(message) {
+		if err != nil {
+			return DishOutage{}, err
 		}
-		message = message[tagLength:]
-
-		if wireType == protowire.VarintType {
-			value, valueLength := protowire.ConsumeVarint(message)
-			if valueLength < 0 {
-				return DishOutage{}, protowire.ParseError(valueLength)
-			}
-			switch fieldNumber {
-			case fieldOutageCause:
-				cause = value
-			case fieldOutageStartTimestampNs:
-				outage.StartTimestampNs = int64(value)
-			case fieldOutageDurationNs:
-				durationNs = value
-			case fieldOutageDidSwitch:
-				outage.DidSwitch = protowire.DecodeBool(value)
-			}
-			message = message[valueLength:]
+		if f.wireType != protowire.VarintType {
 			continue
 		}
-
-		skipLength := protowire.ConsumeFieldValue(fieldNumber, wireType, message)
-		if skipLength < 0 {
-			return DishOutage{}, protowire.ParseError(skipLength)
+		value, _ := protowire.ConsumeVarint(f.value)
+		switch f.number {
+		case fieldOutageCause:
+			cause = value
+		case fieldOutageStartTimestampNs:
+			outage.StartTimestampNs = int64(value)
+		case fieldOutageDurationNs:
+			durationNs = value
+		case fieldOutageDidSwitch:
+			outage.DidSwitch = protowire.DecodeBool(value)
 		}
-		message = message[skipLength:]
 	}
 
 	outage.Cause = outageCauseNames[cause]

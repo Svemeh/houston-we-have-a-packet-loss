@@ -109,21 +109,14 @@ func (collector *StarlinkCollector) handleUnknown(ctx context.Context, field pro
 
 // findBytesField returns the payload of the first length-delimited field with this number.
 func findBytesField(raw []byte, field protowire.Number) ([]byte, bool) {
-	for len(raw) > 0 {
-		number, wireType, tagLength := protowire.ConsumeTag(raw)
-		if tagLength < 0 {
+	for f, err := range protoFields(raw) {
+		if err != nil {
 			return nil, false
 		}
-		raw = raw[tagLength:]
-		if number == field && wireType == protowire.BytesType {
-			value, valueLength := protowire.ConsumeBytes(raw)
-			return value, valueLength >= 0
+		if f.number == field && f.wireType == protowire.BytesType {
+			value, _ := protowire.ConsumeBytes(f.value)
+			return value, true
 		}
-		skip := protowire.ConsumeFieldValue(number, wireType, raw)
-		if skip < 0 {
-			return nil, false
-		}
-		raw = raw[skip:]
 	}
 	return nil, false
 }
@@ -131,48 +124,35 @@ func findBytesField(raw []byte, field protowire.Number) ([]byte, bool) {
 // parseObstructionMap decodes DishGetObstructionMapResponse; snr may arrive packed or unpacked.
 func parseObstructionMap(raw []byte) (ObstructionMap, error) {
 	var result ObstructionMap
-	for len(raw) > 0 {
-		number, wireType, tagLength := protowire.ConsumeTag(raw)
-		if tagLength < 0 {
+	for f, err := range protoFields(raw) {
+		if err != nil && f.number == 0 {
 			return ObstructionMap{}, fmt.Errorf("malformed obstruction map")
 		}
-		raw = raw[tagLength:]
-		consumed := -1
+		if err != nil {
+			return ObstructionMap{}, fmt.Errorf("malformed obstruction map field %d", f.number)
+		}
+		// Read both scalar forms up front; each case uses the one its wire type holds.
+		varint, _ := protowire.ConsumeVarint(f.value)
+		fixed32, _ := protowire.ConsumeFixed32(f.value)
 		switch {
-		case (number == 1 || number == 2 || number == 6) && wireType == protowire.VarintType:
-			var value uint64
-			value, consumed = protowire.ConsumeVarint(raw)
-			switch number {
-			case 1:
-				result.Rows = int(value)
-			case 2:
-				result.Cols = int(value)
-			default:
-				result.Frame = int(value)
-			}
-		case number == 3 && wireType == protowire.BytesType:
-			var packed []byte
-			packed, consumed = protowire.ConsumeBytes(raw)
+		case f.number == 1 && f.wireType == protowire.VarintType:
+			result.Rows = int(varint)
+		case f.number == 2 && f.wireType == protowire.VarintType:
+			result.Cols = int(varint)
+		case f.number == 6 && f.wireType == protowire.VarintType:
+			result.Frame = int(varint)
+		case f.number == 3 && f.wireType == protowire.BytesType:
+			packed, _ := protowire.ConsumeBytes(f.value)
 			for len(packed) >= 4 {
 				bits, n := protowire.ConsumeFixed32(packed)
 				result.SNR = append(result.SNR, math.Float32frombits(bits))
 				packed = packed[n:]
 			}
-		case number == 3 && wireType == protowire.Fixed32Type:
-			var bits uint32
-			bits, consumed = protowire.ConsumeFixed32(raw)
-			result.SNR = append(result.SNR, math.Float32frombits(bits))
-		case number == 5 && wireType == protowire.Fixed32Type:
-			var bits uint32
-			bits, consumed = protowire.ConsumeFixed32(raw)
-			result.MaxThetaDeg = float64(math.Float32frombits(bits))
-		default:
-			consumed = protowire.ConsumeFieldValue(number, wireType, raw)
+		case f.number == 3 && f.wireType == protowire.Fixed32Type:
+			result.SNR = append(result.SNR, math.Float32frombits(fixed32))
+		case f.number == 5 && f.wireType == protowire.Fixed32Type:
+			result.MaxThetaDeg = float64(math.Float32frombits(fixed32))
 		}
-		if consumed < 0 {
-			return ObstructionMap{}, fmt.Errorf("malformed obstruction map field %d", number)
-		}
-		raw = raw[consumed:]
 	}
 	if result.Rows <= 1 || result.Rows*result.Cols != len(result.SNR) || result.MaxThetaDeg <= 0 {
 		return ObstructionMap{}, fmt.Errorf("obstruction map is %dx%d with %d cells", result.Rows, result.Cols, len(result.SNR))
