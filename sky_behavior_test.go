@@ -596,10 +596,10 @@ func TestSkTLEExponent(t *testing.T) {
 		wantErr bool
 	}{
 		{0, " 00000+0", false},
-		{-0.0, " 00000+0", false},
-		{1e-11, " 00000+0", false},  // below 1e-10 is zero
-		{-5e-11, " 00000+0", false}, // so is a tiny negative
-		{2e-10, " 20000-9", false},  // smallest exponent that fits
+		{math.Copysign(0, -1), " 00000+0", false}, // a real negative zero
+		{1e-11, " 00000+0", false},                // below 1e-10 is zero
+		{-5e-11, " 00000+0", false},               // so is a tiny negative
+		{2e-10, " 20000-9", false},                // smallest exponent that fits
 		{-0.000011606, "-11606-4", false},
 		{0.5, " 50000+0", false},
 		{-1.5, "-15000+1", false},
