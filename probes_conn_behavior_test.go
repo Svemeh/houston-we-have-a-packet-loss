@@ -232,7 +232,7 @@ func icQuietLog(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 }
 
-var icBoom = errors.New("boom")
+var errIcBoom = errors.New("boom")
 
 const icGateway = "100.64.0.1"
 
@@ -263,9 +263,9 @@ func TestExchangeConn(t *testing.T) {
 		}}, wantFrom: "100.64.0.9", wantWrites: 1},
 		{name: "no answer", conn: &icConn{}, wantErr: errNoAnswer, wantWrites: 1},
 		{name: "only noise", conn: &icConn{reads: []icRead{icExceeded(t, icGateway, target, 43)}}, wantErr: errNoAnswer, wantWrites: 1},
-		{name: "set ttl fails", conn: &icConn{ttlErrs: []error{icBoom}}, wantErr: icBoom, wantPrefix: "set ttl: "},
-		{name: "send fails", conn: &icConn{writeErrs: []error{icBoom}}, wantErr: icBoom, wantPrefix: "send: "},
-		{name: "deadline fails", conn: &icConn{deadlineErr: icBoom}, wantErr: icBoom, wantPrefix: "boom", wantWrites: 1},
+		{name: "set ttl fails", conn: &icConn{ttlErrs: []error{errIcBoom}}, wantErr: errIcBoom, wantPrefix: "set ttl: "},
+		{name: "send fails", conn: &icConn{writeErrs: []error{errIcBoom}}, wantErr: errIcBoom, wantPrefix: "send: "},
+		{name: "deadline fails", conn: &icConn{deadlineErr: errIcBoom}, wantErr: errIcBoom, wantPrefix: "boom", wantWrites: 1},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -334,18 +334,18 @@ func TestExchangePairConn(t *testing.T) {
 		{name: "pop silent", ttl: 2, conn: &icConn{reads: []icRead{echo()}}, want: pairResult{echoAnswered: true}, wantSent: []string{"echo", "pop"}, wantTTLs: []int{64, 2}},
 		{name: "echo lost", ttl: 2, conn: &icConn{reads: []icRead{pop()}}, want: pairResult{popAnswered: true}, wantSent: []string{"echo", "pop"}, wantTTLs: []int{64, 2}},
 		{name: "nothing", ttl: 2, conn: &icConn{}, wantSent: []string{"echo", "pop"}, wantTTLs: []int{64, 2}},
-		{name: "echo ttl fails", ttl: 2, conn: &icConn{ttlErrs: []error{icBoom}}, wantErr: "set ttl: boom"},
-		{name: "echo send fails", ttl: 2, conn: &icConn{writeErrs: []error{icBoom}}, wantErr: "send: boom"},
-		{name: "pop ttl fails", ttl: 2, conn: &icConn{ttlErrs: []error{nil, icBoom}}, wantErr: "set ttl: boom", wantSent: []string{"echo"}, wantTTLs: []int{64}},
-		{name: "pop send fails", ttl: 2, conn: &icConn{writeErrs: []error{nil, icBoom}}, wantErr: "send: boom", wantSent: []string{"echo"}, wantTTLs: []int{64}},
-		{name: "deadline fails", ttl: 2, conn: &icConn{deadlineErr: icBoom}, wantErr: "boom", wantSent: []string{"echo", "pop"}, wantTTLs: []int{64, 2}},
+		{name: "echo ttl fails", ttl: 2, conn: &icConn{ttlErrs: []error{errIcBoom}}, wantErr: "set ttl: boom"},
+		{name: "echo send fails", ttl: 2, conn: &icConn{writeErrs: []error{errIcBoom}}, wantErr: "send: boom"},
+		{name: "pop ttl fails", ttl: 2, conn: &icConn{ttlErrs: []error{nil, errIcBoom}}, wantErr: "set ttl: boom", wantSent: []string{"echo"}, wantTTLs: []int{64}},
+		{name: "pop send fails", ttl: 2, conn: &icConn{writeErrs: []error{nil, errIcBoom}}, wantErr: "send: boom", wantSent: []string{"echo"}, wantTTLs: []int{64}},
+		{name: "deadline fails", ttl: 2, conn: &icConn{deadlineErr: errIcBoom}, wantErr: "boom", wantSent: []string{"echo", "pop"}, wantTTLs: []int{64, 2}},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			pairRequest := request(test.ttl)
 			result, err := exchangePair(test.conn, destination, pairRequest)
 			if test.wantErr != "" {
-				if !errors.Is(err, icBoom) || err.Error() != test.wantErr {
+				if !errors.Is(err, errIcBoom) || err.Error() != test.wantErr {
 					t.Fatalf("err %v, want %q", err, test.wantErr)
 				}
 			} else if err != nil {
@@ -469,7 +469,7 @@ func TestDiscoverConn(t *testing.T) {
 		{name: "pop at the second hop", respond: icHops(t, target, "192.168.1.1", icGateway), wantFound: true, wantGateway: icGateway, wantTTL: 2, wantTTLs: []int{1, 2}},
 		{name: "silent first hop is retried", respond: icHops(t, target, "", "100.100.0.1"), wantFound: true, wantGateway: "100.100.0.1", wantTTL: 2, wantTTLs: []int{1, 1, 1, 2}},
 		{name: "no pop within reach", respond: icHops(t, target, "192.168.1.1", "10.0.0.1", "", "", "8.8.8.8"), wantTTLs: []int{1, 2, 3, 3, 3, 4, 4, 4, 5}},
-		{name: "send error gives up", setup: func(conn *icConn) { conn.writeErrs = []error{icBoom} }},
+		{name: "send error gives up", setup: func(conn *icConn) { conn.writeErrs = []error{errIcBoom} }},
 		{name: "cancelled", cancelled: true},
 	}
 	for _, test := range cases {
@@ -521,7 +521,7 @@ func TestPingOnceConn(t *testing.T) {
 		{name: "gateway moved", respond: from("100.64.0.9", 0), wantGateway: "100.64.0.9"},
 		{name: "wrong hop", respond: from("192.168.1.1", 0), wantLost: true, wantError: popWrongHop, wantGateway: icGateway, wantRediscovery: true},
 		{name: "no answer", wantLost: true, wantGateway: icGateway},
-		{name: "send error", setup: func(conn *icConn) { conn.writeErrs = []error{icBoom} }, wantLost: true, wantError: "send: boom", wantGateway: icGateway},
+		{name: "send error", setup: func(conn *icConn) { conn.writeErrs = []error{errIcBoom} }, wantLost: true, wantError: "send: boom", wantGateway: icGateway},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -607,7 +607,7 @@ func TestPingPairConn(t *testing.T) {
 		{name: "pop not found yet", ttl: 0, respond: icPair(true, icGateway), wantTTLs: []int{64}},
 		{name: "wrong hop asks for rediscovery", ttl: 2, respond: icPair(true, "192.168.1.1"), wantTTLs: []int{64, 2}, wantRediscovery: true},
 		{name: "echo lost", ttl: 2, respond: icPair(false, icGateway), wantPoPUp: &yes, wantLost: true, wantTTLs: []int{64, 2}},
-		{name: "send error", ttl: 2, setup: func(conn *icConn) { conn.writeErrs = []error{icBoom} }, wantErr: "send: boom"},
+		{name: "send error", ttl: 2, setup: func(conn *icConn) { conn.writeErrs = []error{errIcBoom} }, wantErr: "send: boom"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -616,7 +616,7 @@ func TestPingPairConn(t *testing.T) {
 			prober.ttl.Store(test.ttl)
 			sample, err := prober.PingPair(context.Background(), target)
 			if test.wantErr != "" {
-				if !errors.Is(err, icBoom) || err.Error() != test.wantErr {
+				if !errors.Is(err, errIcBoom) || err.Error() != test.wantErr {
 					t.Fatalf("err %v, want %q", err, test.wantErr)
 				}
 			} else if err != nil {
