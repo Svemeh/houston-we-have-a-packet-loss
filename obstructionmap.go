@@ -200,39 +200,37 @@ func (mapper *ObstructionMapper) View(now time.Time) ObstructionMapView {
 	mapper.mutex.Lock()
 	defer mapper.mutex.Unlock()
 	view.Rows, view.Cols, view.MaxThetaDeg = mapper.rows, mapper.cols, mapper.maxThetaDeg
-	var cells strings.Builder
-	cells.Grow(len(mapper.cells))
-	for _, cell := range mapper.cells {
-		switch {
-		case !cell.seen():
-			cells.WriteByte('0')
-		case cell.isObstructed():
-			cells.WriteByte('2')
-		default:
-			cells.WriteByte('1')
-		}
-	}
-	view.Cells = cells.String()
+	view.Cells = encodeCells(mapper.cells, func(cell mapCell) (unseen, obstructed bool) {
+		return !cell.seen(), cell.isObstructed()
+	})
 	return view
 }
 
 // DishMapView shows the dish's own map, which it keeps while tracking is off.
 func DishMapView(dishMap ObstructionMap) ObstructionMapView {
 	view := ObstructionMapView{Enabled: true, Rows: dishMap.Rows, Cols: dishMap.Cols, MaxThetaDeg: dishMap.MaxThetaDeg, MinCoverage: ObstructionMapMinCoverage}
-	var cells strings.Builder
-	cells.Grow(len(dishMap.SNR))
-	for _, snr := range dishMap.SNR {
+	view.Cells = encodeCells(dishMap.SNR, func(snr float32) (unseen, obstructed bool) {
+		return snr < 0, snr < ObstructedSNRBelow
+	})
+	return view
+}
+
+// encodeCells writes ObstructionMapView.Cells, one character per cell.
+func encodeCells[T any](cells []T, classify func(T) (unseen, obstructed bool)) string {
+	var encoded strings.Builder
+	encoded.Grow(len(cells))
+	for _, cell := range cells {
+		unseen, obstructed := classify(cell)
 		switch {
-		case snr < 0:
-			cells.WriteByte('0')
-		case snr < ObstructedSNRBelow:
-			cells.WriteByte('2')
+		case unseen:
+			encoded.WriteByte('0')
+		case obstructed:
+			encoded.WriteByte('2')
 		default:
-			cells.WriteByte('1')
+			encoded.WriteByte('1')
 		}
 	}
-	view.Cells = cells.String()
-	return view
+	return encoded.String()
 }
 
 type savedCell struct {

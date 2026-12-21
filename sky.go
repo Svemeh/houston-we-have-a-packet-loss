@@ -233,10 +233,16 @@ func (tracker *SkyTracker) SetServiceFloor(floorDeg float64) {
 func (tracker *SkyTracker) ServiceFloor() float64 {
 	tracker.mutex.RLock()
 	defer tracker.mutex.RUnlock()
+	floorDeg, _ := tracker.serviceFloorLocked()
+	return floorDeg
+}
+
+// serviceFloorLocked is ServiceFloor for a caller that holds the mutex.
+func (tracker *SkyTracker) serviceFloorLocked() (floorDeg float64, measured bool) {
 	if tracker.measuredFloorDeg > 0 {
-		return tracker.measuredFloorDeg
+		return tracker.measuredFloorDeg, true
 	}
-	return ServiceFloorElevationDeg
+	return ServiceFloorElevationDeg, false
 }
 
 // Location returns the current position and where it came from; source is ""
@@ -596,10 +602,7 @@ func (tracker *SkyTracker) Snapshot(now time.Time) SkySnapshot {
 	coneAzimuthDeg := tracker.coneAzimuthDeg
 	coneElevationDeg := tracker.coneElevationDeg
 	haveBoresight := tracker.haveBoresight
-	floorDeg, floorMeasured := ServiceFloorElevationDeg, tracker.measuredFloorDeg > 0
-	if floorMeasured {
-		floorDeg = tracker.measuredFloorDeg
-	}
+	floorDeg, floorMeasured := tracker.serviceFloorLocked()
 	observer := tracker.observer
 	locationSet := tracker.locationSource != ""
 	tracker.mutex.RUnlock()
