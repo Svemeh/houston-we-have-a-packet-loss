@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -29,24 +30,41 @@ func lpInTempDir(t *testing.T) string {
 	return dir
 }
 
-// lpNoNetwork makes every request on the default transport fail and counts
-// them, so a Celestrak fetch can't leave the process and the test can tell.
+// lpNoNetwork counts the requests the default transport refused while a test
+// watched, so a Celestrak fetch can't leave the process and the test can tell.
 type lpNoNetwork struct {
 	mutex    sync.Mutex
 	requests []string
 }
 
+var (
+	lpInstallBlock sync.Once
+	lpWatching     atomic.Pointer[lpNoNetwork]
+)
+
+// lpBlockNetwork swaps the default transport once and never back: run can
+// return while its sky tracker is still fetching, and restoring the variable
+// under that goroutine is a data race. Loopback still works for every test.
 func lpBlockNetwork(t *testing.T) *lpNoNetwork {
 	t.Helper()
-	blocked := &lpNoNetwork{}
-	previous := http.DefaultTransport
-	http.DefaultTransport = skRoundTrip(func(request *http.Request) (*http.Response, error) {
-		blocked.mutex.Lock()
-		defer blocked.mutex.Unlock()
-		blocked.requests = append(blocked.requests, request.URL.String())
-		return nil, errors.New("network blocked in tests")
+	lpInstallBlock.Do(func() {
+		loopback := http.DefaultTransport
+		http.DefaultTransport = skRoundTrip(func(request *http.Request) (*http.Response, error) {
+			host := request.URL.Hostname()
+			if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.IsLoopback() {
+				return loopback.RoundTrip(request)
+			}
+			if blocked := lpWatching.Load(); blocked != nil {
+				blocked.mutex.Lock()
+				blocked.requests = append(blocked.requests, request.URL.String())
+				blocked.mutex.Unlock()
+			}
+			return nil, errors.New("network blocked in tests")
+		})
 	})
-	t.Cleanup(func() { http.DefaultTransport = previous })
+	blocked := &lpNoNetwork{}
+	lpWatching.Store(blocked)
+	t.Cleanup(func() { lpWatching.CompareAndSwap(blocked, nil) })
 	return blocked
 }
 
