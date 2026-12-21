@@ -5,11 +5,10 @@ import (
 	"time"
 )
 
-// SampleQuery is a range of stored samples: half-open, [Since, Until). A zero
-// Since means from the beginning, a zero Until means up to the newest record.
+// SampleQuery is a range of stored samples, from Since up to the newest record.
+// A zero Since means from the beginning.
 type SampleQuery struct {
 	Since time.Time
-	Until time.Time
 }
 
 // SampleSource reads back stored samples, oldest first. The history handlers
@@ -32,19 +31,5 @@ func NewLogFileSource[T Timestamped](path string) LogFileSource[T] {
 }
 
 func (source LogFileSource[T]) Samples(_ context.Context, query SampleQuery) ([]T, error) {
-	samples, err := LoadSamplesSince[T](source.path, query.Since)
-	if err != nil {
-		return nil, err
-	}
-	if query.Until.IsZero() {
-		return samples, nil
-	}
-	// LoadSamplesSince has no upper bound, so cut the range here. Samples are
-	// chronological, so the first one at or past Until ends it.
-	for index, sample := range samples {
-		if !sample.SampleTime().Before(query.Until) {
-			return samples[:index], nil
-		}
-	}
-	return samples, nil
+	return LoadSamplesSince[T](source.path, query.Since)
 }

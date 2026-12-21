@@ -52,13 +52,7 @@ func TestLogFileSourceSamplesRange(t *testing.T) {
 		{"everything", SampleQuery{}, []int{0, 10, 20, 30}},
 		{"since is inclusive", SampleQuery{Since: svSecond(10)}, []int{10, 20, 30}},
 		{"since between records", SampleQuery{Since: svSecond(11)}, []int{20, 30}},
-		{"until is exclusive", SampleQuery{Until: svSecond(20)}, []int{0, 10}},
-		{"until between records", SampleQuery{Until: svSecond(21)}, []int{0, 10, 20}},
-		{"since and until", SampleQuery{Since: svSecond(10), Until: svSecond(30)}, []int{10, 20}},
-		{"until past everything", SampleQuery{Until: svSecond(99)}, []int{0, 10, 20, 30}},
-		{"until before everything", SampleQuery{Until: svSecond(-1)}, []int{}},
 		{"since past everything", SampleQuery{Since: svSecond(31)}, []int{}},
-		{"empty half-open range", SampleQuery{Since: svSecond(10), Until: svSecond(10)}, []int{}},
 	}
 	for _, c := range cases {
 		samples, err := source.Samples(context.Background(), c.query)
@@ -73,7 +67,7 @@ func TestLogFileSourceSamplesRange(t *testing.T) {
 
 func TestLogFileSourceMissingAndUnreadable(t *testing.T) {
 	dir := t.TempDir()
-	samples, err := NewLogFileSource[svStamp](filepath.Join(dir, "none.jsonl")).Samples(context.Background(), SampleQuery{Until: svSecond(5)})
+	samples, err := NewLogFileSource[svStamp](filepath.Join(dir, "none.jsonl")).Samples(context.Background(), SampleQuery{})
 	if err != nil || samples != nil {
 		t.Errorf("missing log: %v, %v; want nil, nil", samples, err)
 	}

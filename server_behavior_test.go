@@ -346,7 +346,7 @@ func TestHistoryHandlerAllRangeExactBody(t *testing.T) {
 		svAssertJSONHeaders(t, recorder)
 	}
 	for _, query := range source.asked() {
-		if !query.Since.IsZero() || !query.Until.IsZero() {
+		if !query.Since.IsZero() {
 			t.Errorf("an unbounded request queried %+v, want everything", query)
 		}
 	}
@@ -390,9 +390,6 @@ func TestHistoryHandlerRangeSetsWindow(t *testing.T) {
 			since := queries[0].Since
 			if since.Before(before.Add(-c.wantSpan)) || since.After(after.Add(-c.wantSpan)) {
 				t.Errorf("queried since %v, want now-%v (%v..%v)", since, c.wantSpan, before.Add(-c.wantSpan), after.Add(-c.wantSpan))
-			}
-			if !queries[0].Until.IsZero() {
-				t.Errorf("until %v, want open-ended", queries[0].Until)
 			}
 			if !gotStart.Equal(since) || gotEnd.Before(before) || gotEnd.After(after) || gotMax != 77 {
 				t.Errorf("downsampler got window %v..%v max %d", gotStart, gotEnd, gotMax)

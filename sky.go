@@ -550,9 +550,6 @@ func tleExponent(value float64) (string, error) {
 	if exponent > 9 {
 		return "", fmt.Errorf("%g too large for a TLE field", value)
 	}
-	if exponent < -9 {
-		return " 00000+0", nil
-	}
 	return fmt.Sprintf("%s%05d%+d", sign, mantissa, exponent), nil
 }
 
