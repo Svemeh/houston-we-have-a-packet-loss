@@ -5,12 +5,10 @@ package main
 import (
 	"fmt"
 	"net"
-
-	"golang.org/x/net/icmp"
 )
 
 func pairUnprivileged(request pairRequest) (pairResult, error) {
-	conn, err := icmp.ListenPacket("udp4", "0.0.0.0")
+	conn, err := listenICMP("udp4")
 	if err != nil {
 		return pairResult{}, fmt.Errorf("open icmp socket: %w", err)
 	}

@@ -60,7 +60,7 @@ func (prober *PopProber) PingPair(ctx context.Context, target string) (PingSampl
 	}
 
 	var result pairResult
-	if conn, rawErr := icmp.ListenPacket("ip4:icmp", "0.0.0.0"); rawErr == nil {
+	if conn, rawErr := prober.listenRaw(); rawErr == nil {
 		defer conn.Close()
 		result, err = exchangePair(conn, &net.IPAddr{IP: ip}, request)
 	} else {
@@ -89,10 +89,9 @@ func (prober *PopProber) echoPacket(seq int, data []byte) ([]byte, error) {
 	return message.Marshal(nil)
 }
 
-func exchangePair(conn *icmp.PacketConn, destination net.Addr, request pairRequest) (pairResult, error) {
+func exchangePair(conn icmpConn, destination net.Addr, request pairRequest) (pairResult, error) {
 	var result pairResult
-	packetConn := conn.IPv4PacketConn()
-	if err := packetConn.SetTTL(pairEchoTTL); err != nil {
+	if err := conn.SetTTL(pairEchoTTL); err != nil {
 		return result, fmt.Errorf("set ttl: %w", err)
 	}
 	echoSent := time.Now()
@@ -100,7 +99,7 @@ func exchangePair(conn *icmp.PacketConn, destination net.Addr, request pairReque
 		return result, fmt.Errorf("send: %w", err)
 	}
 	if request.ttl > 0 {
-		if err := packetConn.SetTTL(request.ttl); err != nil {
+		if err := conn.SetTTL(request.ttl); err != nil {
 			return result, fmt.Errorf("set ttl: %w", err)
 		}
 		if _, err := conn.WriteTo(request.popPacket, destination); err != nil {
