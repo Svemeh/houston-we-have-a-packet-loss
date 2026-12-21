@@ -148,9 +148,6 @@ func dishTimeToTime(timestampNs int64, now time.Time) time.Time {
 // outages it hasn't logged before. The dish repeats its whole list on every
 // call, so dedupe is by start timestamp, seeded from the log at startup.
 func outageLoop(ctx context.Context, interval time.Duration, source OutageSource, logFile *LogFile[DishOutage], logPath string) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
 	logged := make(map[int64]time.Time)
 	if prior, err := LoadSamplesSince[DishOutage](logPath, time.Time{}); err != nil {
 		log.Printf("warning: could not load prior outages: %v", err)
@@ -210,13 +207,5 @@ func outageLoop(ctx context.Context, interval time.Duration, source OutageSource
 		}
 	}
 
-	pollOnce()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			pollOnce()
-		}
-	}
+	runEvery(ctx, interval, pollOnce)
 }

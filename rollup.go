@@ -73,9 +73,6 @@ type HopHourStats struct {
 // was down is picked up on the next tick. Hours already summarised are skipped,
 // which is why it ticks faster than once an hour — a restart shouldn't wait.
 func rollupLoop(ctx context.Context, interval time.Duration, hopsLogPath, dishLogPath, handoverLogPath string, rollupLogFile *LogFile[HopRollup], rollupLogPath string) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
 	summarised := make(map[int64]struct{})
 	if prior, err := LoadSamplesSince[HopRollup](rollupLogPath, time.Time{}); err != nil {
 		log.Printf("warning: could not load prior rollups: %v", err)
@@ -138,15 +135,7 @@ func rollupLoop(ctx context.Context, interval time.Duration, hopsLogPath, dishLo
 		}
 	}
 
-	rollupOnce()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			rollupOnce()
-		}
-	}
+	runEvery(ctx, interval, rollupOnce)
 }
 
 // inHour yields the samples inside [hourStart, hourStart+1h). It skips earlier

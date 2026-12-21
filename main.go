@@ -238,9 +238,6 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 
 // pollLoop polls the dish every interval; obstruction is nil unless Houston's own obstruction map replaces the dish's readings.
 func pollLoop(ctx context.Context, interval time.Duration, collector TelemetryCollector, hub *Hub[TelemetrySample], logFile *LogFile[TelemetrySample], tracker *SkyTracker, obstruction *ObstructionMapper) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
 	loggedBoresight := false
 
 	pollOnce := func() {
@@ -271,15 +268,7 @@ func pollLoop(ctx context.Context, interval time.Duration, collector TelemetryCo
 		}
 	}
 
-	pollOnce() // one immediate poll so /events isn't blank on first connect
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			pollOnce()
-		}
-	}
+	runEvery(ctx, interval, pollOnce) // one immediate poll so /events isn't blank on first connect
 }
 
 // prunable is any log pruneLoop can trim.
@@ -289,9 +278,6 @@ type prunable interface {
 
 // pruneLoop prunes each log file to defined size in consts.go "LogRetention"
 func pruneLoop(ctx context.Context, interval time.Duration, logFiles ...prunable) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
 	prune := func() {
 		cutoff := time.Now().Add(-LogRetention)
 		for _, logFile := range logFiles {
@@ -300,13 +286,20 @@ func pruneLoop(ctx context.Context, interval time.Duration, logFiles ...prunable
 			}
 		}
 	}
-	prune()
+	runEvery(ctx, interval, prune)
+}
+
+// runEvery runs tick now and then every interval until ctx ends.
+func runEvery(ctx context.Context, interval time.Duration, tick func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	tick()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			prune()
+			tick()
 		}
 	}
 }
