@@ -284,7 +284,7 @@ func TestSkClassifyMatchBoundaries(t *testing.T) {
 		{"loose fit, clear margin", fit(3), fit(30), ServingAmbiguous},
 	}
 	for _, c := range cases {
-		if got := classifyMatch(c.best, c.runnerUp); got != c.want {
+		if got := classifySlot(c.best, c.runnerUp, 0); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
 	}

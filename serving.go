@@ -275,19 +275,17 @@ func medianOf(values []float64) float64 {
 	return sorted[len(sorted)/2]
 }
 
-// classifyMatch names the serving satellite only when the fit is tight and clearly better than the next one.
-func classifyMatch(best, runnerUp *ServingCandidate) string {
-	if best == nil {
-		return ServingNoElements
-	}
-	if best.FitDeg > ServingMaxFitDeg || (runnerUp != nil && runnerUp.FitDeg-best.FitDeg < ServingMinMarginDeg) {
-		return ServingAmbiguous
-	}
-	return ServingMatched
-}
-
+// classifySlot names the serving satellite only when the fit is tight and
+// clearly better than the next one. A slot it can't name blames the elements
+// once they are older than ServingMaxElementAge.
 func classifySlot(best, runnerUp *ServingCandidate, elementsAge time.Duration) string {
-	status := classifyMatch(best, runnerUp)
+	status := ServingMatched
+	switch {
+	case best == nil:
+		status = ServingNoElements
+	case best.FitDeg > ServingMaxFitDeg || (runnerUp != nil && runnerUp.FitDeg-best.FitDeg < ServingMinMarginDeg):
+		status = ServingAmbiguous
+	}
 	if status != ServingMatched && elementsAge > ServingMaxElementAge {
 		return ServingStaleElements
 	}

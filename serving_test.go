@@ -135,7 +135,7 @@ func TestMatchArcPicksTheTracingSatellite(t *testing.T) {
 	if best.ElevationDeg < 50 {
 		t.Errorf("test geometry: elevation %.1f, want a high pass", best.ElevationDeg)
 	}
-	if status := classifyMatch(best, runnerUp); status != ServingMatched {
+	if status := classifySlot(best, runnerUp, 0); status != ServingMatched {
 		t.Errorf("status = %s", status)
 	}
 }
@@ -164,8 +164,8 @@ func TestClassifyMatch(t *testing.T) {
 		{&ServingCandidate{FitDeg: 4}, &ServingCandidate{FitDeg: 15}, ServingAmbiguous},
 	}
 	for _, c := range cases {
-		if got := classifyMatch(c.best, c.runnerUp); got != c.want {
-			t.Errorf("classifyMatch(%+v, %+v) = %s, want %s", c.best, c.runnerUp, got, c.want)
+		if got := classifySlot(c.best, c.runnerUp, 0); got != c.want {
+			t.Errorf("classifySlot(%+v, %+v, 0) = %s, want %s", c.best, c.runnerUp, got, c.want)
 		}
 	}
 }
