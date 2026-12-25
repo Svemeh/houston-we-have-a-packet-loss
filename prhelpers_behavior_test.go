@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"io"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -42,31 +40,6 @@ func prCaptureLog(t *testing.T) *prLogBuffer {
 		log.SetFlags(previousFlags)
 	})
 	return logBuffer
-}
-
-// prCaptureFile swaps *target (os.Stdout or os.Stderr) for a pipe while fn
-// runs, and returns what fn wrote.
-func prCaptureFile(t *testing.T, target **os.File, fn func()) string {
-	t.Helper()
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	previous := *target
-	*target = writer
-	output := make(chan string)
-	go func() {
-		data, _ := io.ReadAll(reader)
-		output <- string(data)
-	}()
-	func() {
-		defer func() { *target = previous }()
-		fn()
-	}()
-	writer.Close()
-	text := <-output
-	reader.Close()
-	return text
 }
 
 // prEventually polls condition every few ms until it holds or 2 s pass.
