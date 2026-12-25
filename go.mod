@@ -2,7 +2,7 @@ module houston
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/joshuaferrara/go-satellite v0.0.0-20220611180459-512638c64e5b
