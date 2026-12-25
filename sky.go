@@ -560,11 +560,7 @@ func tleExponent(value float64) (string, error) {
 }
 
 func normaliseDegrees(value float64) float64 {
-	value = math.Mod(value, 360)
-	if value < 0 {
-		value += 360
-	}
-	return value
+	return math.Mod(math.Mod(value, 360)+360, 360)
 }
 
 func tleChecksum(line string) string {

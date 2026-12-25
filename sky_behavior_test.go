@@ -582,10 +582,8 @@ func TestSkOMMToTLERejectsWhatATLECannotHold(t *testing.T) {
 	record := skISSRecord
 	record.RAOfAscNode, record.ArgOfPericenter, record.MeanAnomaly = -10, -720, -0.5
 	_, line2, _ := ommToTLE(record)
-	// BUG? normaliseDegrees(-720) returns negative zero, so the TLE column reads " -0.0000" (and the
-	// checksum counts the '-'). go-satellite still parses it as 0, so propagation is unaffected.
-	if got := line2[17:25] + "|" + line2[34:42] + "|" + line2[43:51]; got != "350.0000| -0.0000|359.5000" {
-		t.Errorf("wrapped angles = %q, want 350.0000| -0.0000|359.5000", got)
+	if got := line2[17:25] + "|" + line2[34:42] + "|" + line2[43:51]; got != "350.0000|  0.0000|359.5000" {
+		t.Errorf("wrapped angles = %q, want 350.0000|  0.0000|359.5000", got)
 	}
 }
 
@@ -628,7 +626,7 @@ func TestSkNormaliseDegrees(t *testing.T) {
 		{-0.5, 359.5},
 	}
 	for _, c := range cases {
-		if got := normaliseDegrees(c.in); math.Abs(got-c.want) > 1e-9 || got < 0 && got != 0 {
+		if got := normaliseDegrees(c.in); math.Abs(got-c.want) > 1e-9 || math.Signbit(got) {
 			t.Errorf("normaliseDegrees(%v) = %v, want %v", c.in, got, c.want)
 		}
 	}
