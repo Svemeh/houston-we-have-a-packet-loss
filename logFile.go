@@ -378,9 +378,6 @@ func DownsampleWorstCase(samples []TelemetrySample, windowStart, windowEnd time.
 	}
 	downsampled := make([]TelemetrySample, 0, len(groups))
 	for _, group := range groups {
-		if group.index < 0 {
-			continue // a bucket before windowStart is left out
-		}
 		worst := group.samples[0]
 		for _, sample := range group.samples[1:] {
 			worst = mergeWorstCase(worst, sample)
