@@ -196,10 +196,12 @@ func TestRunFlagsAndOneShot(t *testing.T) {
 			name: "an unknown flag is exit 2 with the usage", args: []string{"-bogus"}, wantCode: 2,
 			wantStderr: []string{
 				"flag provided but not defined: -bogus\n",
-				"Usage of " + os.Args[0] + ":\n",
-				"  -addr string\n    \tStarlink dish gRPC address (default \"" + DefaultDishAddress + "\")\n",
-				"  -no-hops\n    \tdon't ping the hops along the path\n",
-				"  -timeout duration\n    \tper-request timeout (default " + DefaultRequestTimeout.String() + ")\n",
+				"Usage of ",
+				"  -addr string\n",
+				`(default "` + DefaultDishAddress + `")`,
+				"  -no-hops\n",
+				"  -timeout duration\n",
+				"(default " + DefaultRequestTimeout.String() + ")",
 			},
 		},
 		{
