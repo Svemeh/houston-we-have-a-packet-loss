@@ -86,6 +86,8 @@ func TestDetectIncidents(t *testing.T) {
 		// Median 80 ms: threshold 240 ms.
 		{name: "a slow baseline raises the threshold", samples: svRounds(12, 80, map[int]HopSample{3: svSlow(200), 6: svSlow(241)}),
 			want: []Incident{svLatency(6, 1, 241)}},
+		{name: "the median, not the fastest reply, sets the threshold", samples: svRounds(12, 80, map[int]HopSample{0: svSlow(20), 1: svSlow(20), 6: svSlow(200), 9: svSlow(241)}),
+			want: []Incident{svLatency(9, 1, 241)}},
 		// Median 10 ms: 30 ms is under the floor, so the threshold is 100 ms.
 		{name: "the floor", samples: svRounds(12, 10, map[int]HopSample{2: svSlow(99), 4: svSlow(100), 6: svSlow(101)}),
 			want: []Incident{svLatency(6, 1, 101)}},
