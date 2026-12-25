@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"strconv"
@@ -52,6 +53,7 @@ func serveDashboard(ctx context.Context, listenAddress string, sources dashboard
 		return err
 	}
 
+	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
 	router := http.NewServeMux()
 	router.Handle(RouteIndex, http.FileServer(http.FS(staticRoot)))
 	router.HandleFunc(RouteSky, newPageHandler(staticRoot, "sky.html"))
