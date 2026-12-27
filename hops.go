@@ -104,10 +104,12 @@ func (hopPinger *HopPinger) Add(probe hopProbe) {
 // and when they clear.
 func (hopPinger *HopPinger) Run(ctx context.Context) {
 	lastErrors := make(map[string]string)
+	var backgrounds sync.WaitGroup
+	defer backgrounds.Wait()
 	hopPinger.mutex.Lock()
 	for _, pinger := range hopPinger.pingers {
 		if background, ok := pinger.(backgroundProbe); ok {
-			go background.Run(ctx)
+			backgrounds.Go(func() { background.Run(ctx) })
 		}
 	}
 	hopPinger.mutex.Unlock()

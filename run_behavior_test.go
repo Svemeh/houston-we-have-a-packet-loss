@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -37,34 +36,23 @@ type lpNoNetwork struct {
 	requests []string
 }
 
-var (
-	lpInstallBlock sync.Once
-	lpWatching     atomic.Pointer[lpNoNetwork]
-)
-
-// lpBlockNetwork swaps the default transport once and never back: run can
-// return while its sky tracker is still fetching, and restoring the variable
-// under that goroutine is a data race. Loopback still works for every test.
+// lpBlockNetwork refuses every non-loopback request through the default
+// transport until the test ends.
 func lpBlockNetwork(t *testing.T) *lpNoNetwork {
 	t.Helper()
-	lpInstallBlock.Do(func() {
-		loopback := http.DefaultTransport
-		http.DefaultTransport = skRoundTrip(func(request *http.Request) (*http.Response, error) {
-			host := request.URL.Hostname()
-			if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.IsLoopback() {
-				return loopback.RoundTrip(request)
-			}
-			if blocked := lpWatching.Load(); blocked != nil {
-				blocked.mutex.Lock()
-				blocked.requests = append(blocked.requests, request.URL.String())
-				blocked.mutex.Unlock()
-			}
-			return nil, errors.New("network blocked in tests")
-		})
-	})
 	blocked := &lpNoNetwork{}
-	lpWatching.Store(blocked)
-	t.Cleanup(func() { lpWatching.CompareAndSwap(blocked, nil) })
+	loopback := http.DefaultTransport
+	http.DefaultTransport = skRoundTrip(func(request *http.Request) (*http.Response, error) {
+		host := request.URL.Hostname()
+		if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.IsLoopback() {
+			return loopback.RoundTrip(request)
+		}
+		blocked.mutex.Lock()
+		blocked.requests = append(blocked.requests, request.URL.String())
+		blocked.mutex.Unlock()
+		return nil, errors.New("network blocked in tests")
+	})
+	t.Cleanup(func() { http.DefaultTransport = loopback })
 	return blocked
 }
 
@@ -315,16 +303,8 @@ func TestRunStartupFailures(t *testing.T) {
 
 	t.Run("the dashboard port is taken", func(t *testing.T) {
 		prCaptureLog(t)
-		lpInTempDir(t)
+		dir := lpInTempDir(t)
 		lpBlockNetwork(t)
-		// run returns at once, racing its startup prune, which can leave a log
-		// reopened until the process exits. Windows can't delete an open file,
-		// so these logs live outside t.TempDir and are removed best effort.
-		dir, err := os.MkdirTemp("", "lp-port-taken-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.RemoveAll(dir) })
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)

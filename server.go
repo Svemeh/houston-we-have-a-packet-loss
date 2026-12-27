@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -91,21 +92,30 @@ func serveDashboard(ctx context.Context, listenAddress string, sources dashboard
 	router.HandleFunc(RouteObstructionMap, newObstructionMapHandler(sources.obstruction, sources.dishMap, sources.dishTimeout))
 	router.HandleFunc(RouteConstellation, newConstellationHandler(sources.tracker))
 
-	server := &http.Server{Addr: listenAddress, Handler: router}
+	server := &http.Server{
+		Addr:        listenAddress,
+		Handler:     router,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
 
-	go func() {
-		<-ctx.Done()
+	shutdownDone := make(chan struct{})
+	stopShutdown := context.AfterFunc(ctx, func() {
+		defer close(shutdownDone)
 		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownGracePeriod)
 		defer cancelShutdown()
 		_ = server.Shutdown(shutdownCtx)
-	}()
+	})
 
 	displayAddress := listenAddress
 	if strings.HasPrefix(displayAddress, ":") {
 		displayAddress = "localhost" + displayAddress
 	}
 	log.Printf("%s %s — dashboard live at http://%s (Ctrl+C to stop)", AppName, version, displayAddress)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	err = server.ListenAndServe()
+	if !stopShutdown() {
+		<-shutdownDone
+	}
+	if err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	return nil

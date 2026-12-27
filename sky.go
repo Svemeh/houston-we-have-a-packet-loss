@@ -287,7 +287,9 @@ func angularSeparation(azimuthA, elevationA, azimuthB, elevationB float64) float
 
 // Run drives both the element refresh and the propagation tick until ctx ends.
 func (tracker *SkyTracker) Run(ctx context.Context) {
-	go tracker.refreshLoop(ctx)
+	var refresh sync.WaitGroup
+	refresh.Go(func() { tracker.refreshLoop(ctx) })
+	defer refresh.Wait()
 
 	ticker := time.NewTicker(tracker.tickInterval)
 	defer ticker.Stop()

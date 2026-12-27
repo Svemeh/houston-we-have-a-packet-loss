@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -147,6 +148,8 @@ func (prober *PopProber) PingWithin(ctx context.Context, timeout time.Duration) 
 }
 
 func (prober *PopProber) KeepCurrent(ctx context.Context, hopPinger *HopPinger) {
+	var fastProbe sync.WaitGroup
+	defer fastProbe.Wait()
 	added, lost := false, false
 	for {
 		found := prober.Discover(ctx)
@@ -154,7 +157,7 @@ func (prober *PopProber) KeepCurrent(ctx context.Context, hopPinger *HopPinger) 
 		case found && !added:
 			log.Printf("pop hop: probing %s, %d hops out toward %s", prober.Gateway(), prober.ttl.Load(), PopTarget)
 			fast := NewFastProbe(PopHopKey, prober.PingWithin)
-			go fast.Run(ctx)
+			fastProbe.Go(func() { fast.Run(ctx) })
 			hopPinger.Add(fast)
 			added = true
 		case found && lost:

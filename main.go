@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -158,6 +159,9 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 
 	ctx, stopSignalWatch := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stopSignalWatch()
+	ctx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	var workers sync.WaitGroup
 
 	var mapSource ObstructionMapSource
 	var obstructionMapper *ObstructionMapper
@@ -166,7 +170,7 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 			log.Print("serving satellite: tracking on; the dish's obstruction map is cleared every 15 s, Houston keeps its own")
 			mapSource = source
 			obstructionMapper = LoadObstructionMapper(*obstructionMapPath, tracker.ServiceFloor)
-			go obstructionMapper.Run(ctx)
+			workers.Go(func() { obstructionMapper.Run(ctx) })
 		} else {
 			log.Print("serving satellite: not available from this collector, not tracking")
 		}
@@ -177,10 +181,12 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 		dishMapSource, _ = collector.(ObstructionMapSource)
 	}
 
-	go pollLoop(ctx, DefaultPollInterval, collector, hub, logFile, tracker, obstructionMapper)
-	go pruneLoop(ctx, LogPruneInterval, logFile, hopsLogFile, outageLogFile, handoverLogFile, servingLogFile)
-	go tracker.Run(ctx)
-	go relayHopTarget(ctx, hopsHub, pingHub, HopEndTarget)
+	workers.Go(func() { pollLoop(ctx, DefaultPollInterval, collector, hub, logFile, tracker, obstructionMapper) })
+	workers.Go(func() {
+		pruneLoop(ctx, LogPruneInterval, logFile, hopsLogFile, outageLogFile, handoverLogFile, servingLogFile)
+	})
+	workers.Go(func() { tracker.Run(ctx) })
+	workers.Go(func() { relayHopTarget(ctx, hopsHub, pingHub, HopEndTarget) })
 	if !*noHops {
 		router := resolveRouter(*routerAddress)
 		if router != "" {
@@ -188,13 +194,16 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		popProber := NewPopProber()
 		hopPinger := NewHopPinger(hopTargets(router), hopsHub, hopsLogFile, popProber)
-		go hopPinger.Run(ctx)
-		go popProber.KeepCurrent(ctx, hopPinger)
-		go NewHandoverProber(HandoverBurstTarget, handoverLogFile).Run(ctx)
-		go rollupLoop(ctx, RollupInterval, *hopsLogPath, *logPath, *handoverLogPath, rollupLogFile, *rollupLogPath)
+		handoverProber := NewHandoverProber(HandoverBurstTarget, handoverLogFile)
+		workers.Go(func() { hopPinger.Run(ctx) })
+		workers.Go(func() { popProber.KeepCurrent(ctx, hopPinger) })
+		workers.Go(func() { handoverProber.Run(ctx) })
+		workers.Go(func() {
+			rollupLoop(ctx, RollupInterval, *hopsLogPath, *logPath, *handoverLogPath, rollupLogFile, *rollupLogPath)
+		})
 	}
 	if outageSource, ok := collector.(OutageSource); ok {
-		go outageLoop(ctx, OutagePollInterval, outageSource, outageLogFile, *outageLogPath)
+		workers.Go(func() { outageLoop(ctx, OutagePollInterval, outageSource, outageLogFile, *outageLogPath) })
 	} else {
 		log.Print("dish outages: not available from this collector, not polling")
 	}
@@ -205,10 +214,10 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 			log.Printf("warning: could not load prior serving slots: %v", err)
 		}
 		servingTracker = NewServingTracker(mapSource, tracker, servingLogFile, *requestTimeout, priorServing, obstructionMapper)
-		go servingTracker.Run(ctx)
+		workers.Go(func() { servingTracker.Run(ctx) })
 	}
 
-	if err := serveDashboard(ctx, *webListenAddress, dashboardSources{
+	serveErr := serveDashboard(ctx, *webListenAddress, dashboardSources{
 		telemetryHub:     hub,
 		pingHub:          pingHub,
 		hopsHub:          hopsHub,
@@ -224,8 +233,11 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 		handoverLogPath:  *handoverLogPath,
 		servingLogPath:   *servingLogPath,
 		settingsPath:     DefaultSettingsPath,
-	}); err != nil {
-		fmt.Fprintf(stderr, "✗ server error: %v\n", err)
+	})
+	stopWorkers()
+	workers.Wait()
+	if serveErr != nil {
+		fmt.Fprintf(stderr, "✗ server error: %v\n", serveErr)
 		return 1
 	}
 	if obstructionMapper != nil {
