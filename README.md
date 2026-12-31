@@ -302,6 +302,7 @@ Intervals, retention and thresholds live in [`const.go`](const.go).
 | `/sky` | Sky view page (globe + serving satellite) |
 | `/diagnostics` | Diagnostics page (where the loss happens) |
 | `/handovers?range=1h` | Handover burst results |
+| `/servinghistory?range=1h` | Serving-satellite slots, one per 15 s handover slot |
 | `/constellation` | Every tracked satellite's SGP4 position and velocity (TEME) at one instant, for the sky page |
 
 ## Project layout
