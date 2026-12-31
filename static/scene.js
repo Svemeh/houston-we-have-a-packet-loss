@@ -389,7 +389,13 @@
   };
 
   // What flight.js needs to turn this drawing into the globe and back.
-  scene.view = () => ({ x: scene.layout.dishX, y: scene.layout.centreY, radius: scene.layout.radius, ...basis });
+  scene.view = () => ({
+    x: scene.layout.dishX,
+    y: scene.layout.centreY,
+    radius: scene.layout.radius,
+    ...basis,
+    look: { maskUrl: MASK_URL, colours: COLOURS, spacingPx: DOT_SPACING_PX, landDotPx: LAND_DOT_PX, seaDotPx: SEA_DOT_PX, glowThickness: GLOW_THICKNESS },
+  });
   scene.isHeld = () => held;
   scene.hold = () => (held = true);
   scene.refresh = () => {

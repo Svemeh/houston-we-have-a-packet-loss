@@ -237,6 +237,8 @@ input:focus-visible {
 /* ---- Hero -------------------------------------------------------------- */
 
 .hero {
+  --fade-from: 0.74; /* where the ground starts and ends fading out, as shares of the hero */
+  --fade-to: 0.98;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -256,8 +258,8 @@ input:focus-visible {
 }
 
 .scene {
-  -webkit-mask-image: linear-gradient(#000 74%, transparent 98%);
-  mask-image: linear-gradient(#000 74%, transparent 98%);
+  -webkit-mask-image: linear-gradient(#000 calc(var(--fade-from) * 100%), transparent calc(var(--fade-to) * 100%));
+  mask-image: linear-gradient(#000 calc(var(--fade-from) * 100%), transparent calc(var(--fade-to) * 100%));
 }
 
 .scene canvas,
@@ -1569,12 +1571,11 @@ footer {
 }
 
 /* ---- Flight from the dashboard to the sky --------------------------------- */
-/* flight.js sets the classes on <html>. "to-sky" clears the dashboard, "globe-on" swaps the drawn
-   Earth for the globe, "sky-arrived" brings the sky's panels, "is-sky" is the settled page. */
+/* flight.js sets the classes on <html>. "to-sky" clears the dashboard, "dock-sky" changes the right-hand
+   panel over, "sky-arrived" brings the sky's controls, "is-sky" is the settled page. */
 
 .sky-layout.is-embedded {
   position: absolute;
-  z-index: 1;
   top: var(--bar);
   left: 0;
   width: 100vw;
@@ -1631,20 +1632,12 @@ footer {
   visibility: hidden;
 }
 
-.scene,
-.path,
 .is-embedded .stage-column {
-  transition: opacity 0.24s linear;
+  z-index: 1;
 }
 
-.is-embedded .stage-column,
-.globe-on .path,
-.globe-on .scene {
-  opacity: 0;
-}
-
-.globe-on .is-embedded .stage-column {
-  opacity: 1;
+.is-embedded .readout {
+  z-index: 3;
 }
 
 .is-embedded .readout,
@@ -1666,15 +1659,13 @@ footer {
 .is-embedded .stage::after {
   content: "";
   position: absolute;
-  inset: auto 0 0;
-  height: 32%;
-  background: linear-gradient(transparent, var(--ground));
+  inset: 0;
+  background: linear-gradient(
+    transparent calc(var(--hero) * var(--fade-from) - var(--bar)),
+    var(--ground) calc(var(--hero) * var(--fade-to) - var(--bar))
+  );
+  opacity: var(--ground-fade, 0);
   pointer-events: none;
-  transition: opacity 0.5s;
-}
-
-.sky-arrived .is-embedded .stage::after {
-  opacity: 0;
 }
 
 .topbar > .connection-status,
@@ -1703,7 +1694,8 @@ footer {
   visibility: hidden;
 }
 
-.is-sky .scene {
+.is-sky .scene,
+.is-sky .path {
   display: none;
 }
 
@@ -1722,38 +1714,60 @@ footer {
   visibility: hidden;
 }
 
-/* Side by side, the right-hand panel stays put and only its contents change. */
+/* Side by side, the right-hand panel stays put. The incidents rise out of it while the satellite rises in. */
 @media (min-width: 1180px) {
   .to-sky .incidents {
     opacity: 1;
     transform: none;
   }
-  .incidents,
+  .is-moving .is-embedded .readout {
+    background: none;
+    border-color: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    overflow: hidden;
+  }
   .is-embedded .readout {
-    transition: visibility 0s 0.25s;
+    opacity: 1;
+    transition: none;
   }
   .incidents > *,
   .is-embedded .readout > * {
-    transition: opacity 0.25s;
+    transition:
+      opacity 0.24s ease-out,
+      transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
   }
-  .to-sky .incidents > *,
-  .is-embedded .readout > * {
+  .is-embedded .readout > *,
+  .dock-sky .incidents > * {
     opacity: 0;
   }
-  .is-embedded .readout {
+  .is-embedded .readout > * {
+    transform: translateY(26px);
+  }
+  .dock-sky .incidents > * {
+    transform: translateY(-26px);
+  }
+  .dock-sky .is-embedded .readout > * {
     opacity: 1;
-    visibility: hidden;
+    transform: none;
   }
-  .sky-arrived .is-embedded .readout {
-    visibility: visible;
-    transition-delay: 0s;
+  /* What comes in waits a little for what goes out, and follows from the top down. */
+  .dock-sky .is-embedded .readout > *,
+  html:not(.dock-sky) .incidents > * {
+    transition-duration: 0.36s, 0.6s;
+    transition-delay: calc(60ms + var(--step, 0) * 30ms);
   }
-  .sky-arrived .is-embedded .readout > * {
-    opacity: 1;
+  :is(.incidents, .is-embedded .readout) > :nth-child(2) {
+    --step: 1;
   }
-  .sky-arrived .incidents {
-    visibility: hidden;
-    transition-delay: 0s;
+  :is(.incidents, .is-embedded .readout) > :nth-child(3) {
+    --step: 2;
+  }
+  :is(.incidents, .is-embedded .readout) > :nth-child(4) {
+    --step: 3;
+  }
+  :is(.incidents, .is-embedded .readout) > :nth-child(n + 5) {
+    --step: 4;
   }
   .to-sky .connection-status {
     opacity: 0;
@@ -2016,9 +2030,9 @@ footer {
     grid-template-areas: "status" "path" "incidents" "instruments";
     gap: 16px 0;
   }
-  .scene {
-    -webkit-mask-image: linear-gradient(#000 40%, transparent 78%);
-    mask-image: linear-gradient(#000 40%, transparent 78%);
+  .hero {
+    --fade-from: 0.4;
+    --fade-to: 0.78;
   }
   .incident-list {
     max-height: 300px;

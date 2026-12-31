@@ -29,7 +29,8 @@
   const FIELD_OF_VIEW_DEG = 40;
   const NEAR = 0.01;
   const FAR = 200;
-  const FLAT_DISTANCE = 14; // in Earth radii; from here the globe looks as flat as the dashboard's drawing
+  const FLAT_DISTANCE = 4000; // in Earth radii; from here the globe looks as flat as the dashboard's drawing
+  const DRAWN_SATELLITE = { size: 1.7, opacity: 0.8, overheadSize: 1.9, overheadColour: 0xe4f3ff }; // satellites as the dashboard draws them
   const EASE = 0.08; // share of the way to the target covered per frame
   const FAST_EASE = 0.2;
   const DEG = Math.PI / 180;
@@ -108,6 +109,39 @@
     return sceneFromLatLon(declination, -(hours - 12) * 15, 1).normalize();
   };
 
+  // The dashboard's dotted Earth (drawGround in scene.js), so a flight can start from exactly that picture.
+  // Finds the nearest dot on the rings around the dish and draws it as a square of screen pixels.
+  const DRAWING_SHADER = `
+    uniform float drawn, radiusPx, pixelRatio, spacing, landDot, seaDot;
+    uniform sampler2D mask;
+    uniform vec3 axisUp, axisRight, axisToward, viewUp, viewRight, viewToward;
+    uniform vec3 core, edge, sea, land, lights;
+    vec3 drawing(vec3 n) {
+      const float pi = 3.14159265;
+      vec3 local = vec3(dot(n, axisRight), dot(n, axisUp), dot(n, axisToward));
+      float ring = max(1.0, floor(atan(length(local.xz), local.y) / spacing + 0.5)) * spacing;
+      float turnStep = pi / max(3.0, floor(pi * sin(ring) / spacing + 0.5));
+      float turn = floor((atan(local.x, local.z) + pi * 0.5) / turnStep + 0.5) * turnStep - pi * 0.5;
+      vec3 centre = axisUp * cos(ring) + (axisRight * sin(turn) + axisToward * cos(turn)) * sin(ring);
+      float ground = 255.0 * texture2D(mask, vec2(atan(-centre.z, centre.x) / (2.0 * pi) + 0.5, asin(clamp(centre.y, -1.0, 1.0)) / pi + 0.5)).r;
+      float daylight = smoothstep(-0.12, 0.35, dot(centre, sun));
+      vec3 colour = sea;
+      float brightness = 0.07 + 0.09 * daylight, size = seaDot;
+      if (ground > 61.0 && daylight < 0.5) {
+        colour = lights; brightness = 0.35 + 0.65 * (ground - 60.0) / 195.0; size = landDot;
+      } else if (ground > 1.0) {
+        colour = land; brightness = 0.24 + 0.5 * daylight; size = landDot;
+      }
+      brightness = ceil(brightness * 10.0) / 10.0;
+      // Towards the edge the rings pile up on each other and the dots add up.
+      float layers = max(1.0, size / (spacing * radiusPx * max(0.02, dot(n, viewToward))));
+      brightness = 1.0 - pow(max(0.0, 1.0 - brightness), layers);
+      vec2 offset = radiusPx * abs(vec2(dot(n - centre, viewRight), dot(n - centre, viewUp)));
+      vec2 cover = clamp((size * 0.5 - offset) * pixelRatio + 0.5, 0.0, 1.0);
+      float fromMiddle = length(vec2(dot(n, viewRight), dot(n, viewUp)));
+      return mix(mix(core, edge, clamp((fromMiddle - 0.6) / 0.4, 0.0, 1.0)), colour, brightness * cover.x * cover.y);
+    }`;
+
   // NASA Blue Marble by day, Black Marble city lights by night, soft terminator.
   const earthMaterial = new THREE.ShaderMaterial({
     uniforms: {
@@ -115,26 +149,85 @@
       nightT: { value: null },
       sun: { value: new THREE.Vector3(1, 0, 0) },
       ready: { value: 0 },
+      drawn: { value: 0 }, // 1 looks like the dashboard's drawing, 0 is the photo
+      mask: { value: null },
+      axisUp: { value: new THREE.Vector3() },
+      axisRight: { value: new THREE.Vector3() },
+      axisToward: { value: new THREE.Vector3() },
+      viewUp: { value: new THREE.Vector3() },
+      viewRight: { value: new THREE.Vector3() },
+      viewToward: { value: new THREE.Vector3() },
+      radiusPx: { value: 1 },
+      pixelRatio: { value: 1 },
+      spacing: { value: 1 },
+      landDot: { value: 1 },
+      seaDot: { value: 1 },
+      core: { value: new THREE.Color() },
+      edge: { value: new THREE.Color() },
+      sea: { value: new THREE.Color() },
+      land: { value: new THREE.Color() },
+      lights: { value: new THREE.Color() },
     },
     vertexShader:
       "varying vec2 vUv; varying vec3 vN; void main(){ vUv=uv; vN=normalize((modelMatrix*vec4(normal,0.0)).xyz); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
     fragmentShader:
       "uniform sampler2D dayT; uniform sampler2D nightT; uniform vec3 sun; uniform float ready; varying vec2 vUv; varying vec3 vN;" +
+      DRAWING_SHADER +
       "void main(){ float d=dot(normalize(vN),sun); float k=smoothstep(-0.12,0.16,d);" +
       " vec3 day=texture2D(dayT,vUv).rgb; vec3 night=texture2D(nightT,vUv).rgb;" +
       " vec3 lit=day*(0.35+1.0*max(d,0.0)); vec3 dark=day*0.12+night*vec3(1.0,0.82,0.55)*1.3;" +
-      " vec3 c=mix(vec3(0.03,0.08,0.16),mix(dark,lit,k),ready); gl_FragColor=vec4(c,1.0); }",
+      " vec3 c=mix(vec3(0.03,0.08,0.16),mix(dark,lit,k),ready);" +
+      " if(drawn>0.0) c=mix(c,drawing(normalize(vN)),drawn); gl_FragColor=vec4(c,1.0); }",
   });
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), earthMaterial));
-  scene.add(new THREE.Mesh(new THREE.SphereGeometry(1.035, 96, 64), new THREE.ShaderMaterial({
+  const rimMaterial = new THREE.ShaderMaterial({
+    uniforms: { strength: { value: 1 } },
     side: THREE.BackSide,
     blending: THREE.AdditiveBlending,
     transparent: true,
     depthWrite: false,
     vertexShader: "varying vec3 vN; void main(){ vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
-    fragmentShader: "varying vec3 vN; void main(){ float i=pow(max(0.0,0.66+dot(vN,vec3(0.0,0.0,1.0))),5.0); gl_FragColor=vec4(0.32,0.58,1.0,1.0)*i*0.55; }",
-  })));
+    fragmentShader: "uniform float strength; varying vec3 vN; void main(){ float i=pow(max(0.0,0.66+dot(vN,vec3(0.0,0.0,1.0))),5.0); gl_FragColor=vec4(0.32,0.58,1.0,1.0)*i*0.55*strength; }",
+  });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(1.035, 96, 64), rimMaterial));
 
+  // The drawing's atmosphere (drawAtmosphere in scene.js) on a sheet through the Earth's centre that faces the camera.
+  const GLOW_SHEET = 1.2;
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(2 * GLOW_SHEET, 2 * GLOW_SHEET), new THREE.ShaderMaterial({
+    uniforms: {
+      strength: { value: 0 },
+      stretch: { value: 1 }, // turns distance on the sheet into distance from the Earth's edge on screen
+      radiusPx: { value: 1 },
+      thickness: { value: 0.05 },
+      sunUp: { value: 0 },
+      sunRight: { value: 0 },
+      night: { value: new THREE.Color() },
+      day: { value: new THREE.Color() },
+    },
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: "varying vec2 at; void main(){ at=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+    fragmentShader: `
+      uniform float strength, stretch, radiusPx, thickness, sunUp, sunRight;
+      uniform vec3 night, day;
+      varying vec2 at;
+      void main() {
+        float edge = length(at) * stretch;
+        vec2 way = normalize(at);
+        float daylight = smoothstep(-0.25, 0.3, sunUp * way.y + sunRight * way.x);
+        float t = (edge - 0.985) / (0.015 + thickness);
+        float haze = t < 0.0 || t > 1.0 ? 0.0 : t < 0.22 ? 0.75 * t / 0.22 : t < 0.4 ? mix(0.75, 0.28, (t - 0.22) / 0.18) : 0.28 * (1.0 - t) / 0.6;
+        float line = clamp(1.1 - abs(edge - 1.0) * radiusPx, 0.0, 1.0);
+        float hazeAlpha = haze * mix(0.6, 0.95, daylight), lineAlpha = line * mix(0.55, 1.0, daylight);
+        gl_FragColor = vec4(mix(night, day, daylight), strength * (1.0 - (1.0 - hazeAlpha) * (1.0 - lineAlpha)));
+      }`,
+  }));
+  glow.renderOrder = 5;
+  glow.visible = false;
+  scene.add(glow);
+
+  const borderMaterials = [];
   const coastAndBorders = (world) => {
     const group = new THREE.Group();
     for (const [filter, opacity] of [[(a, b) => a === b, 0.28], [(a, b) => a !== b, 0.2]]) {
@@ -144,10 +237,10 @@
           points.push(sceneFromLatLon(line[i - 1][1], line[i - 1][0], 1.0006), sceneFromLatLon(line[i][1], line[i][0], 1.0006));
         }
       }
-      group.add(new THREE.LineSegments(
-        new THREE.BufferGeometry().setFromPoints(points),
-        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity, depthWrite: false }),
-      ));
+      const material = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity, depthWrite: false });
+      material.userData.opacity = opacity;
+      borderMaterials.push(material);
+      group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points), material));
     }
     return group;
   };
@@ -193,6 +286,9 @@
     return points;
   };
   const allCloud = makePoints(dotTexture(COLOURS.satellite), SATELLITE_DOT_PX);
+  const overheadCloud = makePoints(null, DRAWN_SATELLITE.overheadSize); // drawn brighter on the dashboard, only shown in a flight
+  overheadCloud.material.color.set(DRAWN_SATELLITE.overheadColour);
+  overheadCloud.visible = false;
 
   // Each satellite as a circle in its orbital plane, re-anchored to SGP4 every refresh.
   let constellation = null;
@@ -272,9 +368,9 @@
     out.set(constellation.scene[i * 3], constellation.scene[i * 3 + 1], constellation.scene[i * 3 + 2]);
 
   const dish = makePoints(dotTexture(COLOURS.dish), 8);
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(BEAM_RADIUS, BEAM_RADIUS, 1, 8, 1, true), new THREE.MeshBasicMaterial({ color: amber }));
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(BEAM_RADIUS, BEAM_RADIUS, 1, 8, 1, true), new THREE.MeshBasicMaterial({ color: amber, transparent: true }));
   const servingMark = makePoints(dotTexture(COLOURS.serving, true), MARKER_PX);
-  const pulse = new THREE.Mesh(new THREE.SphereGeometry(PULSE_RADIUS, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff1cc }));
+  const pulse = new THREE.Mesh(new THREE.SphereGeometry(PULSE_RADIUS, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff1cc, transparent: true }));
   const servingParts = [beam, pulse, servingMark];
   scene.add(beam, pulse);
 
@@ -369,7 +465,7 @@
   let flight = null;
   const restTurn = new THREE.Quaternion();
   const placeFlight = () => {
-    const { from, progress } = flight, { width, height } = size;
+    const { from, travelled: progress } = flight, { width, height } = size;
     const blend = (a, b) => a + (b - a) * progress;
     const restDistance = cameraDistance();
     const restRadius = height / 2 / Math.tan((FIELD_OF_VIEW_DEG / 2) * DEG) / Math.sqrt(restDistance ** 2 - 1);
@@ -384,6 +480,60 @@
     camera.setViewOffset(width, height, width / 2 - blend(from.x, (width - covered) / 2), height / 2 - blend(from.y, height / 2), width, height);
     camera.updateMatrixWorld();
     flight.beamScale = ((restRadius / radius) * restDistance) / BEAM_SCALE_DISTANCE;
+
+    const { viewRight, viewUp, viewToward, radiusPx, sun } = earthMaterial.uniforms;
+    camera.matrixWorld.extractBasis(viewRight.value, viewUp.value, viewToward.value);
+    radiusPx.value = glow.material.uniforms.radiusPx.value = radius;
+    glow.quaternion.copy(camera.quaternion);
+    glow.material.uniforms.stretch.value = Math.sqrt(distance ** 2 - 1) / distance;
+    glow.material.uniforms.sunUp.value = viewUp.value.dot(sun.value);
+    glow.material.uniforms.sunRight.value = viewRight.value.dot(sun.value);
+  };
+
+  // How far the globe has turned from drawing (photo 0) to photo (1). lines is how much of what the
+  // drawing's own layer still shows (glow, beam, labels) has been taken over by the globe.
+  const dress = (photo, lines) => {
+    const drawn = 1 - photo, blend = (a, b) => a + (b - a) * photo;
+    earthMaterial.uniforms.drawn.value = drawn;
+    rimMaterial.uniforms.strength.value = photo;
+    glow.visible = drawn > 0;
+    glow.material.uniforms.strength.value = drawn * lines;
+    for (const material of borderMaterials) material.opacity = material.userData.opacity * photo;
+    allCloud.material.size = blend(DRAWN_SATELLITE.size, SATELLITE_DOT_PX);
+    allCloud.material.opacity = blend(DRAWN_SATELLITE.opacity, 1);
+    overheadCloud.visible = drawn > 0;
+    overheadCloud.material.opacity = drawn;
+    for (const part of [dish, beam, pulse, servingMark]) part.material.opacity = lines;
+    ui.tag.style.opacity = lines;
+  };
+
+  // Takes over the drawing's colours and dots, and where they sit on the ground.
+  const learnDrawing = (from) => {
+    const u = earthMaterial.uniforms, { look } = from;
+    const channels = ([r, g, b]) => new THREE.Color(r / 255, g / 255, b / 255);
+    from.turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(sceneAxis(from.right), sceneAxis(from.up), sceneAxis(from.toward)));
+    u.axisRight.value = sceneAxis(from.right);
+    u.axisUp.value = sceneAxis(from.up);
+    u.axisToward.value = sceneAxis(from.toward);
+    u.spacing.value = look.spacingPx / from.radius;
+    u.landDot.value = look.landDotPx;
+    u.seaDot.value = look.seaDotPx;
+    u.pixelRatio.value = renderer.getPixelRatio();
+    u.core.value.set(look.colours.earthCore);
+    u.edge.value.set(look.colours.earthEdge);
+    for (const kind of ["sea", "land", "lights"]) u[kind].value = channels(look.colours[kind]);
+    glow.material.uniforms.thickness.value = look.glowThickness;
+    glow.material.uniforms.night.value = channels(look.colours.nightGlow);
+    glow.material.uniforms.day.value = channels(look.colours.dayGlow);
+
+    if (!constellation) return;
+    updatePositions(Date.now());
+    const up = u.axisUp.value, overhead = [];
+    for (let i = 0; i < constellation.names.length; i++) {
+      scenePosition(i, scratch);
+      if (scratch.dot(up) > 1) overhead.push(scratch.x, scratch.y, scratch.z);
+    }
+    overheadCloud.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(overhead), 3));
   };
 
   // Turns the camera around what it is looking at: the pivot, else the Earth.
@@ -729,14 +879,23 @@
   // How flight.js drives the globe when the dashboard opens it.
   window.houstonGlobe = {
     ready: Promise.all([mapLoaded, constellationLoaded]),
-    // Draws one frame of the flight; progress 0 is the dashboard's view, 1 is the globe's own.
-    fly: (from, progress) => {
-      if (!from.turn) from.turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(sceneAxis(from.right), sceneAxis(from.up), sceneAxis(from.toward)));
-      flight = { from, progress, beamScale: 1 };
+    // The land and city-light mask the drawing is made from.
+    loadMask: async (url) => {
+      const mask = await loadTexture(url);
+      mask.minFilter = mask.magFilter = THREE.NearestFilter;
+      mask.generateMipmaps = false;
+      earthMaterial.uniforms.mask.value = mask;
+    },
+    // Draws one frame of the flight. All three run from 0 (the dashboard) to 1 (the globe's own view).
+    fly: (from, { travelled, photo, lines }) => {
+      if (!from.turn) learnDrawing(from);
+      flight = { from, travelled, beamScale: 1 };
+      dress(photo, lines);
       draw(performance.now());
     },
     land: () => {
       flight = null;
+      dress(1, 1);
       camera.fov = FIELD_OF_VIEW_DEG;
       camera.near = NEAR;
       camera.far = FAR;

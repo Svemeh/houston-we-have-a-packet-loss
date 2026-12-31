@@ -3,10 +3,15 @@
 
   // Opens the sky without leaving the dashboard: the panels move away, the drawn
   // Earth becomes the real globe in place, and the camera flies to the sky view.
-  const FLIGHT_MS = 1400;
-  const HOLD = 0.18; // share of the flight spent swapping the drawing for the globe before it moves
-  const ARRIVE = 0.72; // share after which the sky's own panels appear
-  const PANELS_RETURN = 0.42; // share left on the way back when the dashboard's panels return
+  const FLIGHT_MS = 1700;
+  // What happens when, as shares of the flight. The way back runs through them in reverse.
+  const COVER = [0, 0.06]; // the globe, drawn like the dashboard, covers the drawing
+  const TAKE_OVER = [0.06, 0.17]; // the drawing's glow and lines fade out below it
+  const TRAVEL = [0.12, 1]; // the camera moves
+  const PHOTO = [0.2, 0.86]; // the dots turn into the photo
+  const ARRIVE = 0.75; // the sky's controls appear
+  const PANELS_RETURN = 0.42; // the dashboard's panels are back from here
+  const DOCK = 0.1; // the right-hand panel changes its contents from here; on the way back it does so at once
   const MAX_FRAME_MS = 50; // a slow frame delays the flight instead of skipping part of it
   const SCROLLED_PX = 40; // further down than this, the page fades to the top first
   const FADE_MS = 160;
@@ -17,6 +22,7 @@
   const topbar = hero && hero.querySelector(".topbar");
   const panels = hero && hero.querySelector(".hero-grid");
   const deck = document.querySelector(".deck");
+  const drawnLayers = document.querySelectorAll(".scene, .path");
   const readout = document.getElementById("readout");
   const drawing = window.houstonScene;
   if (!hero || !drawing || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -33,7 +39,9 @@
   let lastFrame = 0;
   let sizeAtStart = "";
 
+  const share = ([start, end]) => Math.min(1, Math.max(0, (progress - start) / (end - start)));
   const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+  const soften = (t) => t * t * (3 - 2 * t);
   const windowSize = () => `${window.innerWidth}x${window.innerHeight}`;
   const scrollToTop = () => window.scrollTo({ top: 0, behavior: "instant" });
 
@@ -57,19 +65,25 @@
     slot.removeAttribute("id");
     main.classList.add("is-embedded");
     main.inert = true;
-    main.style.setProperty("--bar", `${topbar.offsetHeight}px`);
+    measureStage(main);
     topbar.appendChild(document.importNode(page.querySelector(".stage-hint"), true));
     hero.appendChild(main);
     for (const src of SCRIPTS) await loadScript(src);
     const globe = window.houstonGlobe;
     if (!globe) throw new Error("the globe needs WebGL");
-    await globe.ready;
-    globe.fly(pose(main), 0); // draws once, so the textures are in place before the flight
+    const view = pose(main);
+    await Promise.all([globe.ready, globe.loadMask(view.look.maskUrl)]);
+    globe.fly(view, { travelled: 0, photo: 0.5, lines: 1 }); // draws once, so the textures are in place before the flight
     globe.sleep();
-    sky = { main, slot, globe, title: page.title };
+    sky = { main, slot, globe, stage: main.querySelector(".stage-column"), title: page.title };
     return sky;
   };
   const prepare = () => (loading = loading || loadSky());
+
+  const measureStage = (main) => {
+    main.style.setProperty("--bar", `${topbar.offsetHeight}px`);
+    main.style.setProperty("--hero", `${hero.offsetHeight}px`);
+  };
 
   // The dashboard's view of the Earth, in the globe stage's own pixels.
   const pose = (main) => {
@@ -80,7 +94,7 @@
   // ---- Flight ----------------------------------------------------------------
 
   const cue = () => {
-    root.classList.toggle("globe-on", boundForSky || progress > HOLD);
+    root.classList.toggle("dock-sky", boundForSky && progress > DOCK);
     root.classList.toggle("to-sky", boundForSky || progress > PANELS_RETURN);
     root.classList.toggle("sky-arrived", boundForSky && progress > ARRIVE);
   };
@@ -89,8 +103,11 @@
     const step = Math.min(now - lastFrame, MAX_FRAME_MS) / FLIGHT_MS;
     lastFrame = now;
     progress = Math.min(1, Math.max(0, progress + (boundForSky ? step : -step)));
-    const travelled = ease(Math.max(0, (progress - HOLD) / (1 - HOLD)));
-    sky.globe.fly(from, travelled);
+    const travelled = ease(share(TRAVEL)), lines = share(TAKE_OVER), photo = soften(share(PHOTO));
+    sky.globe.fly(from, { travelled, photo, lines });
+    sky.stage.style.setProperty("--ground-fade", 1 - photo);
+    sky.stage.style.opacity = share(COVER);
+    for (const layer of drawnLayers) layer.style.opacity = 1 - lines;
     document.body.style.paddingRight = `${scrollbar * (1 - travelled)}px`;
     cue();
     if (boundForSky && progress === 1) arrive();
@@ -118,7 +135,8 @@
   };
 
   const finish = () => {
-    root.classList.remove("is-moving", "to-sky", "globe-on", "sky-arrived");
+    root.classList.remove("is-moving", "to-sky", "dock-sky", "sky-arrived");
+    for (const layer of drawnLayers) layer.style.opacity = "";
     document.body.style.paddingRight = "";
     panels.inert = deck.inert = false;
     if (sky) {
@@ -167,7 +185,7 @@
       sky.slot.replaceWith(readout);
     }
     if (progress === 0) {
-      sky.main.style.setProperty("--bar", `${topbar.offsetHeight}px`);
+      measureStage(sky.main);
       from = pose(sky.main);
       sky.globe.reset();
     }
@@ -182,7 +200,7 @@
     markPage("/");
     if (progress === 0) return finish();
     if (root.classList.contains("is-sky")) {
-      root.classList.remove("sky-arrived");
+      root.classList.remove("sky-arrived", "dock-sky");
       sky.main.inert = true;
       await sky.globe.settle();
       if (boundForSky) return;
