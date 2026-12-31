@@ -26,10 +26,15 @@
   const SATELLITE_DOT_PX = 3.5;
   const MARKER_PX = 18; // the ringed dot on the serving and the picked satellite
   const COLOURS = { satellite: "#92d1ff", serving: "#ffc45c", selected: "#ffffff", dish: "#ffffff" };
+  const FIELD_OF_VIEW_DEG = 40;
+  const NEAR = 0.01;
+  const FAR = 200;
+  const FLAT_DISTANCE = 14; // in Earth radii; from here the globe looks as flat as the dashboard's drawing
+  const EASE = 0.08; // share of the way to the target covered per frame
+  const FAST_EASE = 0.2;
   const DEG = Math.PI / 180;
 
   const stage = document.getElementById("globe-stage");
-  const readout = document.getElementById("readout");
   const canvas = document.getElementById("globe-canvas");
   if (!stage || !canvas) return;
 
@@ -80,7 +85,7 @@
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x000000, 0);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 200);
+  const camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW_DEG, 1, NEAR, FAR);
   const amber = new THREE.Color(COLOURS.serving);
   const up = new THREE.Vector3(0, 1, 0);
 
@@ -148,7 +153,7 @@
   };
 
   const loadTexture = (url) => new Promise((resolve, reject) => new THREE.TextureLoader().load(url, resolve, undefined, reject));
-  Promise.all([fetch(WORLD_URL).then((response) => response.json()), loadTexture(DAY_URL), loadTexture(NIGHT_URL)])
+  const mapLoaded = Promise.all([fetch(WORLD_URL).then((response) => response.json()), loadTexture(DAY_URL), loadTexture(NIGHT_URL)])
     .then(([world, day, night]) => {
       for (const texture of [day, night]) texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
       earthMaterial.uniforms.dayT.value = day;
@@ -227,7 +232,9 @@
     markDirty();
   };
 
+  let constellationLoadedAt = 0;
   const loadConstellation = async () => {
+    constellationLoadedAt = Date.now();
     try {
       const response = await fetch(CONSTELLATION_URL, { cache: "no-store" });
       if (response.ok) applyConstellation(await response.json());
@@ -282,6 +289,8 @@
   // 1 orbits a ground point, the pivot (heading = compass direction from the pivot to the camera, tilt, range).
   let view = { lat: 20, lon: 10, zoom: 1, focus: 0, pivotLat: 0, pivotLon: 0, heading: 180, tilt: DISH_VIEW.tilt, range: DISH_VIEW.range };
   let target = null;
+  let ease = EASE;
+  let settled = null;
   const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const moveTo = (next, animate) => {
@@ -322,7 +331,7 @@
   // Distance at which the whole globe fits the narrower side of the panel; zoom 1 is that.
   let freeAspect = 1;
   const fitDistance = () => {
-    const half = (camera.fov / 2) * DEG;
+    const half = (FIELD_OF_VIEW_DEG / 2) * DEG;
     return GLOBE_FIT_RADIUS / Math.sin(Math.min(half, Math.atan(Math.tan(half) * freeAspect)));
   };
   const cameraDistance = () => Math.max(MIN_DISTANCE, fitDistance() * view.zoom);
@@ -352,6 +361,29 @@
     camera.position.lerpVectors(globePosition, dishPosition, view.focus);
     camera.up.lerpVectors(north, dishUp, view.focus).normalize();
     camera.lookAt(lookPoint.copy(dishPoint).multiplyScalar(view.focus));
+  };
+
+  // ---- Flight from the dashboard ---------------------------------------------
+  // Blends the dashboard's flat side view of the Earth into the camera placed above.
+  // Both are described by how the globe looks: where its centre is, how big it is, how it is turned and how flat.
+  let flight = null;
+  const restTurn = new THREE.Quaternion();
+  const placeFlight = () => {
+    const { from, progress } = flight, { width, height } = size;
+    const blend = (a, b) => a + (b - a) * progress;
+    const restDistance = cameraDistance();
+    const restRadius = height / 2 / Math.tan((FIELD_OF_VIEW_DEG / 2) * DEG) / Math.sqrt(restDistance ** 2 - 1);
+    const radius = from.radius * (restRadius / from.radius) ** progress;
+    const distance = 1 / blend(1 / FLAT_DISTANCE, 1 / restDistance);
+    restTurn.copy(camera.quaternion);
+    camera.quaternion.copy(from.turn).slerp(restTurn, progress);
+    camera.position.set(0, 0, distance).applyQuaternion(camera.quaternion);
+    camera.fov = (2 * Math.atan(height / 2 / (radius * Math.sqrt(distance ** 2 - 1)))) / DEG;
+    camera.near = Math.max(NEAR, distance - 1.6);
+    camera.far = distance + 2;
+    camera.setViewOffset(width, height, width / 2 - blend(from.x, (width - covered) / 2), height / 2 - blend(from.y, height / 2), width, height);
+    camera.updateMatrixWorld();
+    flight.beamScale = ((restRadius / radius) * restDistance) / BEAM_SCALE_DISTANCE;
   };
 
   // Turns the camera around what it is looking at: the pivot, else the Earth.
@@ -558,11 +590,11 @@
     direction.normalize();
     beam.position.copy(dish.position).addScaledVector(direction, length / 2);
     beam.quaternion.setFromUnitVectors(up, direction);
-    const width = camera.position.distanceTo(beam.position) / BEAM_SCALE_DISTANCE;
+    const width = flight ? flight.beamScale : camera.position.distanceTo(beam.position) / BEAM_SCALE_DISTANCE;
     beam.scale.set(width, length, width);
     const phase = reduceMotion ? 0.5 : (Date.now() % PULSE_PERIOD_MS) / PULSE_PERIOD_MS;
     pulse.position.copy(dish.position).addScaledVector(direction, length * phase);
-    pulse.scale.setScalar(camera.position.distanceTo(pulse.position) / BEAM_SCALE_DISTANCE);
+    pulse.scale.setScalar(flight ? flight.beamScale : camera.position.distanceTo(pulse.position) / BEAM_SCALE_DISTANCE);
     placeTag(ui.tag, satellite, object.name);
   };
 
@@ -601,24 +633,28 @@
     if (observer) sceneFromLatLon(observer.lat, observer.lon, 1.0015, dish.position);
     dish.visible = Boolean(observer);
     if (target) {
-      view.lat += (target.lat - view.lat) * 0.08;
-      view.lon += (target.lon - view.lon) * 0.08;
-      view.zoom += (target.zoom - view.zoom) * 0.08;
-      view.focus += (target.focus - view.focus) * 0.08;
+      view.lat += (target.lat - view.lat) * ease;
+      view.lon += (target.lon - view.lon) * ease;
+      view.zoom += (target.zoom - view.zoom) * ease;
+      view.focus += (target.focus - view.focus) * ease;
       const turn = ((target.heading - view.heading + 540) % 360) - 180;
-      view.heading = (view.heading + turn * 0.08 + 360) % 360;
-      view.tilt += (target.tilt - view.tilt) * 0.08;
-      view.range += (target.range - view.range) * 0.08;
-      view.pivotLat += (target.pivotLat - view.pivotLat) * 0.08;
-      view.pivotLon += (((target.pivotLon - view.pivotLon + 540) % 360) - 180) * 0.08;
+      view.heading = (view.heading + turn * ease + 360) % 360;
+      view.tilt += (target.tilt - view.tilt) * ease;
+      view.range += (target.range - view.range) * ease;
+      view.pivotLat += (target.pivotLat - view.pivotLat) * ease;
+      view.pivotLon += (((target.pivotLon - view.pivotLon + 540) % 360) - 180) * ease;
       if (Math.abs(target.zoom - view.zoom) < 0.002 && Math.abs(target.lat - view.lat) < 0.05 && Math.abs(target.focus - view.focus) < 0.002
         && Math.abs(turn) < 0.1 && Math.abs(target.tilt - view.tilt) < 0.05 && Math.abs(target.range - view.range) < 0.001
         && Math.abs(target.pivotLat - view.pivotLat) < 0.01 && Math.abs(((target.pivotLon - view.pivotLon + 540) % 360) - 180) < 0.01) {
         view = { ...target };
         target = null;
+        ease = EASE;
+        if (settled) settled();
+        settled = null;
       }
     }
     placeCamera();
+    if (flight) placeFlight();
     drawGimbal();
     if (now - lastPositions >= POSITION_UPDATE_MS) {
       lastPositions = now;
@@ -633,9 +669,13 @@
   };
 
   // Where the readout lies over the stage, the view is centred in what is left of it.
+  let covered = 0;
+  let size = { width: 1, height: 1 };
   const resize = () => {
-    const rect = stage.getBoundingClientRect(), dock = readout ? readout.getBoundingClientRect() : null;
-    const covered = dock && dock.top < rect.bottom && dock.left < rect.right ? rect.right - dock.left : 0;
+    const rect = stage.getBoundingClientRect(), readout = document.querySelector(".sky-layout .readout");
+    const dock = readout ? readout.getBoundingClientRect() : null;
+    covered = dock && dock.top < rect.bottom && dock.left < rect.right ? rect.right - dock.left : 0;
+    size = { width: rect.width, height: rect.height };
     renderer.setSize(rect.width, rect.height, false);
     camera.aspect = rect.width / Math.max(1, rect.height);
     freeAspect = (rect.width - covered) / Math.max(1, rect.height);
@@ -643,12 +683,13 @@
     markDirty();
   };
 
+  let awake = true;
   let onScreen = true;
   let frameRequest = 0;
   let lastFrame = 0;
   const loop = (now) => {
     frameRequest = 0;
-    if (!onScreen || document.hidden) return;
+    if (!awake || flight || !onScreen || document.hidden) return;
     if (dirtyState.dirty || target || pointers.size || now - lastFrame >= (pulse.visible && !reduceMotion ? PULSE_FRAME_MS : IDLE_FRAME_MS)) {
       dirtyState.dirty = false;
       lastFrame = now;
@@ -675,8 +716,48 @@
     if (moved) applyLocation(event.detail);
   });
   if (shared.location) applyLocation(shared.location);
-  loadConstellation();
-  setInterval(loadConstellation, CONSTELLATION_REFRESH_MS);
+  const constellationLoaded = loadConstellation();
+  setInterval(() => {
+    if (awake) loadConstellation();
+  }, CONSTELLATION_REFRESH_MS);
   resize();
   placeCamera();
+
+  // ECEF to scene axes, see sceneFromLatLon.
+  const sceneAxis = ([x, y, z]) => new THREE.Vector3(x, z, -y);
+
+  // How flight.js drives the globe when the dashboard opens it.
+  window.houstonGlobe = {
+    ready: Promise.all([mapLoaded, constellationLoaded]),
+    // Draws one frame of the flight; progress 0 is the dashboard's view, 1 is the globe's own.
+    fly: (from, progress) => {
+      if (!from.turn) from.turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(sceneAxis(from.right), sceneAxis(from.up), sceneAxis(from.toward)));
+      flight = { from, progress, beamScale: 1 };
+      draw(performance.now());
+    },
+    land: () => {
+      flight = null;
+      camera.fov = FIELD_OF_VIEW_DEG;
+      camera.near = NEAR;
+      camera.far = FAR;
+      resize();
+    },
+    // Back to the whole globe, which is where every flight starts and ends.
+    settle: () => {
+      if (view.focus <= 0 && !target) return Promise.resolve();
+      ease = FAST_EASE;
+      moveTo({ ...(observer ? globeOverDish() : {}), focus: 0 }, true);
+      return new Promise((resolve) => (settled = resolve));
+    },
+    reset: () => {
+      selectedName = "";
+      moveTo({ ...(observer ? globeOverDish() : {}), focus: 0 }, false);
+    },
+    wake: () => {
+      awake = true;
+      if (Date.now() - constellationLoadedAt > CONSTELLATION_REFRESH_MS) loadConstellation();
+      kick();
+    },
+    sleep: () => (awake = false),
+  };
 })();

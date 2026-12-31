@@ -39,6 +39,7 @@
   --chart-machine-to-internet-loss: var(--chart-packet-loss);
 
   --page-pad: clamp(16px, 2vw, 40px);
+  --dock: clamp(320px, 25vw, 440px); /* the panel on the right: incidents on the dashboard, the satellite on the sky page */
   --slab-radius: 16px;
 }
 
@@ -187,7 +188,10 @@ input:focus-visible {
   font-size: 15px;
   color: var(--label);
   text-decoration: none;
-  transition: color 0.15s;
+  transition:
+    color 0.15s,
+    background 0.3s,
+    box-shadow 0.3s;
 }
 
 .pages a:hover {
@@ -275,7 +279,7 @@ input:focus-visible {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(320px, 25vw, 440px);
+  grid-template-columns: minmax(0, 1fr) var(--dock);
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "status incidents"
@@ -1432,7 +1436,7 @@ footer {
   display: flex;
   flex-direction: column;
   height: 100svh;
-  background: linear-gradient(var(--space), #081221 70%, var(--ground));
+  background: linear-gradient(var(--space), #081221 46%, var(--ground) 80%);
 }
 
 .sky-layout {
@@ -1462,7 +1466,7 @@ footer {
   top: 8px;
   right: var(--page-pad);
   bottom: 24px;
-  width: 360px;
+  width: var(--dock);
   padding: 20px;
   background: var(--glass);
   border: 1px solid var(--line);
@@ -1562,6 +1566,201 @@ footer {
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* ---- Flight from the dashboard to the sky --------------------------------- */
+/* flight.js sets the classes on <html>. "to-sky" clears the dashboard, "globe-on" swaps the drawn
+   Earth for the globe, "sky-arrived" brings the sky's panels, "is-sky" is the settled page. */
+
+.sky-layout.is-embedded {
+  position: absolute;
+  z-index: 1;
+  top: var(--bar);
+  left: 0;
+  width: 100vw;
+  height: calc(100svh - var(--bar));
+  visibility: hidden;
+}
+
+.sky-layout.is-embedded.is-shown {
+  visibility: visible;
+}
+
+.is-moving {
+  overflow: hidden;
+}
+
+.is-moving .hero {
+  z-index: 1;
+  overflow: visible;
+}
+
+.status,
+.instruments,
+.path-area,
+.incidents,
+.deck,
+.scene svg {
+  transition:
+    transform 0.55s cubic-bezier(0.3, 0, 0.2, 1),
+    opacity 0.35s;
+}
+
+.to-sky .status {
+  opacity: 0;
+  transform: translateX(-56px);
+}
+
+.to-sky .instruments,
+.to-sky .incidents {
+  opacity: 0;
+  transform: translateY(56px);
+}
+
+.to-sky .scene svg {
+  opacity: 0;
+  transform: translate(40px, -72px);
+}
+
+.to-sky .path-area,
+.to-sky .deck {
+  opacity: 0;
+}
+
+.to-sky .packet {
+  visibility: hidden;
+}
+
+.scene,
+.path,
+.is-embedded .stage-column {
+  transition: opacity 0.24s linear;
+}
+
+.is-embedded .stage-column,
+.globe-on .path,
+.globe-on .scene {
+  opacity: 0;
+}
+
+.globe-on .is-embedded .stage-column {
+  opacity: 1;
+}
+
+.is-embedded .readout,
+.is-embedded .globe-gimbal,
+.is-embedded .globe-pick,
+.is-embedded .stage-under {
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.sky-arrived .is-embedded .readout,
+.sky-arrived .is-embedded .globe-gimbal,
+.sky-arrived .is-embedded .globe-pick,
+.sky-arrived .is-embedded .stage-under {
+  opacity: 1;
+}
+
+/* The ground fades out below, as in the drawing, until the whole globe is in view. */
+.is-embedded .stage::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 32%;
+  background: linear-gradient(transparent, var(--ground));
+  pointer-events: none;
+  transition: opacity 0.5s;
+}
+
+.sky-arrived .is-embedded .stage::after {
+  opacity: 0;
+}
+
+.topbar > .connection-status,
+.dashboard-page .stage-hint {
+  grid-area: 1 / 3;
+  justify-self: end;
+  transition: opacity 0.3s;
+}
+
+.dashboard-page .stage-hint {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.is-sky .hero {
+  height: 100svh;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+.is-sky .hero-grid {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.is-sky .scene {
+  display: none;
+}
+
+.is-sky .sky-layout.is-embedded {
+  position: relative;
+  top: auto;
+  width: auto;
+  height: auto;
+}
+
+.is-sky .deck {
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+/* Side by side, the right-hand panel stays put and only its contents change. */
+@media (min-width: 1180px) {
+  .to-sky .incidents {
+    opacity: 1;
+    transform: none;
+  }
+  .incidents,
+  .is-embedded .readout {
+    transition: visibility 0s 0.25s;
+  }
+  .incidents > *,
+  .is-embedded .readout > * {
+    transition: opacity 0.25s;
+  }
+  .to-sky .incidents > *,
+  .is-embedded .readout > * {
+    opacity: 0;
+  }
+  .is-embedded .readout {
+    opacity: 1;
+    visibility: hidden;
+  }
+  .sky-arrived .is-embedded .readout {
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  .sky-arrived .is-embedded .readout > * {
+    opacity: 1;
+  }
+  .sky-arrived .incidents {
+    visibility: hidden;
+    transition-delay: 0s;
+  }
+  .to-sky .connection-status {
+    opacity: 0;
+  }
+  .to-sky .stage-hint {
+    opacity: 1;
+  }
 }
 
 /* ---- Diagnostics page ---------------------------------------------------- */
@@ -1839,7 +2038,11 @@ footer {
     border-top: 1px solid var(--line);
     border-left: 0;
   }
-  .sky-page {
+  .sky-page,
+  .is-sky .hero {
+    height: auto;
+  }
+  .sky-layout.is-embedded {
     height: auto;
   }
   .sky-layout .stage-column,
@@ -1867,6 +2070,9 @@ footer {
   .topbar {
     grid-template-columns: 1fr auto;
     row-gap: 12px;
+  }
+  .topbar > .connection-status {
+    grid-column: 2;
   }
   .pages {
     grid-row: 2;

@@ -370,7 +370,9 @@
 
   // ---- Lifecycle ------------------------------------------------------------
 
+  let held = false;
   const relayout = () => {
+    if (held) return;
     measure();
     drawEarth();
     drawSatellites();
@@ -379,11 +381,27 @@
 
   let onScreen = true, lastFrame = 0;
   const loop = (now) => {
-    if (onScreen && now - lastFrame >= SATELLITE_FRAME_MS) {
+    if (onScreen && !held && now - lastFrame >= SATELLITE_FRAME_MS) {
       lastFrame = now;
       drawSatellites();
     }
     requestAnimationFrame(loop);
+  };
+
+  // What flight.js needs to turn this drawing into the globe and back.
+  scene.view = () => ({ x: scene.layout.dishX, y: scene.layout.centreY, radius: scene.layout.radius, ...basis });
+  scene.isHeld = () => held;
+  scene.hold = () => (held = true);
+  scene.refresh = () => {
+    held = false;
+    relayout();
+    held = true;
+  };
+  scene.release = () => {
+    const before = JSON.stringify(scene.layout);
+    held = false;
+    measure();
+    if (JSON.stringify(scene.layout) !== before) relayout();
   };
 
   updateBasis();
@@ -403,7 +421,7 @@
   loadMask();
   loadConstellation();
   setInterval(() => {
-    if (onScreen && !document.hidden) drawEarth();
+    if (onScreen && !held && !document.hidden) drawEarth();
   }, EARTH_REFRESH_MS);
   if (reduceMotion) setInterval(drawSatellites, EARTH_REFRESH_MS);
   else requestAnimationFrame(loop);

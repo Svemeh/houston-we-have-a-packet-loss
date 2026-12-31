@@ -265,7 +265,7 @@
   };
 
   const launch = (lostHop) => {
-    if (reduceMotion || document.hidden || !apex.ready || !hero.animate) return;
+    if (reduceMotion || document.hidden || scene.isHeld() || !apex.ready || !hero.animate) return;
     const lines = ORDER.map((key) => parts.hops[key].line);
     const lengths = lines.map((line) => line.getTotalLength());
     const total = lengths.reduce((sum, length) => sum + length, 0);
