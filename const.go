@@ -170,10 +170,43 @@ const (
 	ObstructionLiveMaxAge      = 3 * time.Second // "obstructed now" from the arc being traced is trusted this long
 	ObstructionMapSaveInterval = 5 * time.Minute
 
+	// Game sessions: what the connection did while each game ran. Never pruned (~3 KB per hour played).
+	DefaultGameLogPath     = DataDir + "/gameSessions.jsonl"
+	RouteGames             = "/games"
+	RouteGameDisconnect    = "/games/disconnect"
+	GameDetectInterval     = 5 * time.Second
+	GameSaveInterval       = 5 * time.Minute  // a crash loses at most this much of a session
+	GameCountMaxAge        = 10 * time.Second // the dashboard's counts for the running game are at most this old
+	GameMaxGap             = 1 * time.Minute  // a longer pause between checks (the PC slept) starts a new session
+	GameMaxSession         = 24 * time.Hour   // a longer session is split, well inside LogRetention
+	GameDisconnectDebounce = 10 * time.Second // presses this close together count once
+	GameDisconnectLookback = 60 * time.Second // the game notices late, so look this far back for the cause
+	MaxGameDisconnects     = 50               // most recent ones sent to the dashboard
+
+	// Hotkey that marks a disconnect while in a game (Windows).
+	DisconnectHotkeyName      = "Ctrl+Shift+F9"
+	DisconnectHotkeyModifiers = 0x0002 | 0x0004 | 0x4000 // Ctrl, Shift, no repeat while held
+	DisconnectHotkeyCode      = 0x78                     // F9
+	DisconnectHotkeyWait      = 250 * time.Millisecond   // how long shutdown may wait for the hotkey loop
+
 	// SchedulerResyncAfter: a wake this far off plan restarts the 1/s schedule.
 	SchedulerResyncAfter = 3 * time.Second
 	SkipReportInterval   = 1 * time.Hour
 )
+
+// GamePrograms maps a program to the game it is, for games outside Steam. "games" in settings.json adds more.
+var GamePrograms = map[string]string{
+	"League of Legends.exe":       "League of Legends", // the match itself, not the client
+	"VALORANT-Win64-Shipping.exe": "VALORANT",
+}
+
+// SteamAppsIgnored are Steam apps that run in the background and aren't games.
+var SteamAppsIgnored = map[uint64]bool{
+	431960:  true, // Wallpaper Engine
+	250820:  true, // SteamVR
+	993090:  true, // Lossless Scaling
+	1905180: true, // OBS Studio
+}
 
 // DishHopTarget is the dish's LAN address, the same on every Starlink setup.
 const DishHopTarget = "192.168.100.1"

@@ -32,6 +32,7 @@ type dashboardSources struct {
 	hopsHub      *Hub[HopSample]
 	tracker      *SkyTracker
 	serving      *ServingTracker      // nil when tracking is off
+	games        *GameTracker         // nil shows no games
 	obstruction  *ObstructionMapper   // nil when tracking is off
 	dishMap      ObstructionMapSource // read directly when tracking is off; nil otherwise
 	dishTimeout  time.Duration
@@ -89,6 +90,8 @@ func serveDashboard(ctx context.Context, listenAddress string, sources dashboard
 	router.HandleFunc(RouteSkyEvents, newSkyStreamHandler(sources.tracker))
 	router.HandleFunc(RouteLocation, newLocationHandler(sources.tracker, sources.settingsPath))
 	router.HandleFunc(RouteServing, newServingHandler(sources.serving))
+	router.HandleFunc(RouteGames, newGamesHandler(sources.games))
+	router.HandleFunc(RouteGameDisconnect, newGameDisconnectHandler(sources.games))
 	router.HandleFunc(RouteObstructionMap, newObstructionMapHandler(sources.obstruction, sources.dishMap, sources.dishTimeout))
 	router.HandleFunc(RouteConstellation, newConstellationHandler(sources.tracker))
 
@@ -460,6 +463,40 @@ func newServingHandler(serving *ServingTracker) http.HandlerFunc {
 			}
 		}
 		writeJSON(response, payload)
+	}
+}
+
+// newGamesHandler serves RouteGames: totals per game, the running session and the latest disconnects.
+func newGamesHandler(games *GameTracker) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		writeJSON(response, games.View())
+	}
+}
+
+// newGameDisconnectHandler serves RouteGameDisconnect: POST marks a disconnect, DELETE undoes the latest one.
+// Like RouteLocation it only takes application/json, so another web page can't call it.
+func newGameDisconnectHandler(games *GameTracker) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost && request.Method != http.MethodDelete {
+			response.Header().Set("Allow", "POST, DELETE")
+			http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !strings.HasPrefix(request.Header.Get("Content-Type"), "application/json") {
+			http.Error(response, "send JSON", http.StatusUnsupportedMediaType)
+			return
+		}
+		err := errNoGame
+		if games != nil && request.Method == http.MethodPost {
+			err = games.MarkDisconnect()
+		} else if games != nil {
+			err = games.UndoDisconnect()
+		}
+		if err != nil {
+			http.Error(response, err.Error(), http.StatusConflict)
+			return
+		}
+		writeJSON(response, games.View())
 	}
 }
 

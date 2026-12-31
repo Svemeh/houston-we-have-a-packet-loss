@@ -41,6 +41,7 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 	trackSatellite := flags.Bool("track-satellite", DefaultTrackSatellite, "identify the serving satellite every 15 s (clears the dish's obstruction map each slot)")
 	servingLogPath := flags.String("serving-log", DefaultServingLogPath, "serving satellite log file (JSONL)")
 	obstructionMapPath := flags.String("obstruction-map", DefaultObstructionMapPath, "Houston's own obstruction map, built while -track-satellite runs (JSON)")
+	gameLogPath := flags.String("game-log", DefaultGameLogPath, "game session log file (JSONL)")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -121,6 +122,14 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer rollupLogFile.Close()
+
+	// Not pruned either, for the same reason.
+	gameLogFile, err := OpenLogFile[GameSession](*gameLogPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "✗ opening game log file %q: %v\n", *gameLogPath, err)
+		return 1
+	}
+	defer gameLogFile.Close()
 
 	hubCapacity := int(BackfillWindow / DefaultPollInterval)
 	hub := NewHub[TelemetrySample](hubCapacity)
@@ -217,12 +226,25 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 		workers.Go(func() { servingTracker.Run(ctx) })
 	}
 
+	settings, err := LoadSettings(DefaultSettingsPath)
+	if err != nil {
+		log.Printf("warning: could not load the extra games from %s: %v", DefaultSettingsPath, err)
+	}
+	priorGames, err := LoadSamplesSince[GameSession](*gameLogPath, time.Time{})
+	if err != nil {
+		log.Printf("warning: could not load prior game sessions: %v", err)
+	}
+	gameTracker := NewGameTracker(newGameDetector(settings.Games), NewLogFileSource[HopSample](*hopsLogPath), gameLogFile, priorGames)
+	workers.Go(func() { gameTracker.Run(ctx) })
+	workers.Go(func() { runDisconnectHotkey(ctx, gameTracker) })
+
 	serveErr := serveDashboard(ctx, *webListenAddress, dashboardSources{
 		telemetryHub:     hub,
 		pingHub:          pingHub,
 		hopsHub:          hopsHub,
 		tracker:          tracker,
 		serving:          servingTracker,
+		games:            gameTracker,
 		obstruction:      obstructionMapper,
 		dishMap:          dishMapSource,
 		dishTimeout:      *requestTimeout,

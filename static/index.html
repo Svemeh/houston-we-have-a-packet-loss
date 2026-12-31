@@ -9,6 +9,7 @@
   <script src="/feed.js" defer></script>
   <script src="/segments.js" defer></script>
   <script src="/dashboard.js" defer></script>
+  <script src="/games.js" defer></script>
   <script src="/minichain.js" defer></script>
   <script src="/sky.js" defer></script>
   <script src="/obstruction.js" defer></script>
@@ -93,6 +94,30 @@
 
     <div class="body">
       <div class="body-main">
+        <div class="scope is-games" id="games-card" hidden>
+          <div class="scope-head">
+            <span class="label">Games</span>
+            <span class="scope-range-label games-status" id="games-status">—</span>
+          </div>
+          <div class="games-actions">
+            <button type="button" class="games-mark" id="games-mark" disabled>I got disconnected</button>
+            <button type="button" class="range-button" id="games-undo" hidden>Undo last</button>
+            <span class="scope-range-label" id="games-hint"></span>
+          </div>
+          <table class="games-table" id="games-table" hidden>
+            <thead>
+              <tr>
+                <th>Game</th>
+                <th>Played</th>
+                <th title="Times you marked that the game server dropped you">Disconnects</th>
+                <th title="Stretches where pings to the internet were lost">Connection drops</th>
+                <th title="Stretches where ping rose to 3× the session's median, and at least 100 ms">Lag spikes</th>
+              </tr>
+            </thead>
+            <tbody id="games-rows"></tbody>
+          </table>
+          <div class="games-recent" id="games-recent" hidden></div>
+        </div>
         <div class="scope">
           <div class="scope-head"><span class="label">Ping</span><span class="scope-range-label" id="chart-range-latency"></span></div>
           <canvas id="chart-latency"></canvas>
