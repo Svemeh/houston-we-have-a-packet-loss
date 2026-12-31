@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sky View · Houston</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='%23f5b740'%3E%3Crect x='2' width='3' height='18'/%3E%3Crect x='13' width='3' height='18'/%3E%3Crect x='2' y='7.5' width='14' height='3'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#04070d">
+  <title>Sky · Houston</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='%2392d1ff'%3E%3Crect x='2' width='3' height='18'/%3E%3Crect x='13' width='3' height='18'/%3E%3Crect x='2' y='7.5' width='14' height='3'/%3E%3C/svg%3E">
+  <link rel="preload" href="/vendor/jost.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <script src="/feed.js" defer></script>
   <script src="/vendor/three.min.js" defer></script>
@@ -14,10 +16,17 @@
 </head>
 
 <body class="sky-page">
-  <header class="sky-head">
-    <a class="nav-button" href="/">← Dashboard</a>
-    <span class="label">Sky View</span>
-    <span class="scope-range-label stage-hint">drag to turn · ctrl + scroll to zoom · click a satellite · esc to clear</span>
+  <header class="topbar">
+    <a class="wordmark" href="/" aria-label="Houston, We Have a Packet Loss">
+      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 0h3v18H2zM13 0h3v18h-3zM2 7.5h14v3H2z"/></svg>
+      <span>Houston</span>
+    </a>
+    <nav class="pages" aria-label="Pages">
+      <a href="/">Dashboard</a>
+      <a href="/sky" aria-current="page">Sky</a>
+      <a href="/diagnostics">Diagnostics</a>
+    </nav>
+    <span class="topbar-note stage-hint">Drag to turn, ctrl + scroll to zoom, click a satellite, Esc to clear</span>
   </header>
 
   <main class="sky-layout">
@@ -32,7 +41,7 @@
             <span class="globe-pick-name" id="globe-pick-name">—</span>
             <button type="button" class="globe-pick-close" id="globe-pick-close" aria-label="Clear selection">×</button>
           </div>
-          <div class="globe-pick-detail tabular-num" id="globe-pick-detail"></div>
+          <div class="globe-pick-detail" id="globe-pick-detail"></div>
         </div>
       </div>
       <div class="stage-under">
@@ -49,34 +58,34 @@
     </div>
     <section class="readout" id="readout">
       <div class="readout-row">
-        <span class="label">Serving Satellite</span>
+        <h3 class="label">Serving satellite</h3>
         <span class="readout-pill" id="readout-status">—</span>
       </div>
       <div>
-        <div class="readout-name tabular-num" id="readout-name">—</div>
+        <div class="readout-name" id="readout-name">—</div>
         <div class="readout-sub" id="readout-sub">waiting for Houston</div>
       </div>
       <div class="readout-grid">
-        <div class="readout-cell"><span>Elevation</span><span class="tabular-num" id="readout-el">—</span></div>
-        <div class="readout-cell"><span>Azimuth</span><span class="tabular-num" id="readout-az">—</span></div>
-        <div class="readout-cell"><span>Range</span><span class="tabular-num" id="readout-range">—</span></div>
-        <div class="readout-cell"><span>Altitude</span><span class="tabular-num" id="readout-height">—</span></div>
-        <div class="readout-cell"><span>Arc Fit</span><span class="tabular-num" id="readout-fit">—</span></div>
-        <div class="readout-cell"><span>One-Way</span><span class="tabular-num" id="readout-one-way">—</span></div>
+        <div class="readout-cell"><span>Elevation</span><span id="readout-el">—</span></div>
+        <div class="readout-cell"><span>Azimuth</span><span id="readout-az">—</span></div>
+        <div class="readout-cell"><span>Range</span><span id="readout-range">—</span></div>
+        <div class="readout-cell"><span>Altitude</span><span id="readout-height">—</span></div>
+        <div class="readout-cell"><span>Arc fit</span><span id="readout-fit">—</span></div>
+        <div class="readout-cell"><span>One-way</span><span id="readout-one-way">—</span></div>
       </div>
       <div class="readout-slot">
         <div class="readout-row">
-          <span class="readout-small" id="readout-slot">SLOT</span>
-          <span class="readout-small">NEXT HANDOVER IN <span class="readout-next tabular-num" id="readout-next">—</span></span>
+          <span class="readout-small" id="readout-slot">Slot</span>
+          <span class="readout-small">Next handover in <span class="readout-next tabular-num" id="readout-next">—</span></span>
         </div>
         <div class="readout-bar"><i id="readout-bar"></i></div>
       </div>
       <div class="readout-last" id="readout-last" hidden>
-        <span class="readout-small" id="readout-last-label">HANDOVER</span>
+        <span class="readout-small" id="readout-last-label">Handover</span>
         <span class="readout-last-text" id="readout-last-text">—</span>
         <span class="readout-last-burst" id="readout-last-burst" hidden></span>
       </div>
-      <div class="readout-foot tabular-num" id="readout-foot">—</div>
+      <div class="readout-foot" id="readout-foot">—</div>
     </section>
   </main>
 </body>

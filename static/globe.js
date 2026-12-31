@@ -20,15 +20,16 @@
   const ORBIT_RANGE_LIMITS = [0.08, 4]; // camera distance from the orbited ground point, in Earth radii
   const ORBIT_TILT_LIMITS = [3, 89]; // degrees above that point's horizon
   const GIMBAL_PX = 84;
-  const GIMBAL_COLOURS = { rim: "rgba(138, 151, 166, 0.55)", ring: "rgba(223, 231, 239, 0.75)", north: "#f5b740" };
+  const GIMBAL_COLOURS = { rim: "rgba(146, 190, 232, 0.5)", ring: "rgba(234, 243, 251, 0.75)", north: "#92d1ff" };
   const BEAM_SCALE_DISTANCE = 2.4; // camera distance at which the beam is drawn at BEAM_RADIUS; it keeps its on-screen width when zoomed
   const GLOBE_FIT_RADIUS = 1.1; // Earth plus its glow, with a little margin, fits the panel
   const SATELLITE_DOT_PX = 3.5;
   const MARKER_PX = 18; // the ringed dot on the serving and the picked satellite
-  const COLOURS = { satellite: "#19e6ff", serving: "#f5b740", selected: "#ffffff", dish: "#ffffff" };
+  const COLOURS = { satellite: "#92d1ff", serving: "#ffc45c", selected: "#ffffff", dish: "#ffffff" };
   const DEG = Math.PI / 180;
 
   const stage = document.getElementById("globe-stage");
+  const readout = document.getElementById("readout");
   const canvas = document.getElementById("globe-canvas");
   if (!stage || !canvas) return;
 
@@ -65,7 +66,7 @@
   } catch (error) {
     console.warn("globe disabled", error);
     stage.classList.add("is-unavailable");
-    setText(ui.caption, "3D VIEW NEEDS WEBGL");
+    setText(ui.caption, "The 3D view needs WebGL");
   }
 
   const dirtyState = { dirty: true };
@@ -80,7 +81,7 @@
   renderer.setClearColor(0x000000, 0);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 200);
-  const amber = new THREE.Color(0xf5b740);
+  const amber = new THREE.Color(COLOURS.serving);
   const up = new THREE.Vector3(0, 1, 0);
 
   // Same layout as three's SphereGeometry UVs: lon 0 on +x, lon 90 on -z.
@@ -319,9 +320,10 @@
   const MIN_DISTANCE = 1.25 + 600 / SCENE_EARTH_RADIUS_KM;
 
   // Distance at which the whole globe fits the narrower side of the panel; zoom 1 is that.
+  let freeAspect = 1;
   const fitDistance = () => {
     const half = (camera.fov / 2) * DEG;
-    return GLOBE_FIT_RADIUS / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect)));
+    return GLOBE_FIT_RADIUS / Math.sin(Math.min(half, Math.atan(Math.tan(half) * freeAspect)));
   };
   const cameraDistance = () => Math.max(MIN_DISTANCE, fitDistance() * view.zoom);
   const clampZoom = (zoom) => Math.min(2, Math.max(MIN_DISTANCE / fitDistance(), zoom));
@@ -465,7 +467,7 @@
     g.beginPath();
     g.arc(nx, ny, 3.2, 0, 2 * Math.PI);
     g.fill();
-    g.font = "600 10px ui-monospace, SF Mono, Menlo, Consolas, monospace";
+    g.font = "500 12px Jost, Futura, system-ui, sans-serif";
     g.textAlign = "center";
     g.textBaseline = "middle";
     const lx = c + Math.sin(a) * (r + 7), ly = c - Math.cos(a) * (r * Math.sin(tilt * DEG) + 7);
@@ -589,7 +591,7 @@
     const height = ecefToGeodetic(...satelliteEcef(i, t)).height;
     const periodMin = (2 * Math.PI) / c.rate[i] / 60;
     setText(ui.pickName, c.names[i]);
-    setText(ui.pickDetail, `NORAD ${c.ids[i]} · ${Math.round(height)} km\n${inclination.toFixed(1)}° incl · ${periodMin.toFixed(1)} min orbit`);
+    setText(ui.pickDetail, `NORAD ${c.ids[i]}, ${Math.round(height)} km high\n${inclination.toFixed(1)}° inclination, ${periodMin.toFixed(1)} min per orbit`);
     if (ui.pickTag) placeTag(ui.pickTag, satellite, c.names[i]);
   };
 
@@ -626,15 +628,18 @@
       placeTag(ui.pickTag, scenePosition(constellation.index.get(selectedName)), selectedName);
     }
     updateServing();
-    setText(ui.caption, constellation ? `${constellation.names.length.toLocaleString("en-US")} SATELLITES · TRUE ALTITUDE` : "LOADING SATELLITES…");
+    setText(ui.caption, constellation ? `${constellation.names.length.toLocaleString("en-US")} satellites at true altitude` : "Loading satellites");
     renderer.render(scene, camera);
   };
 
+  // Where the readout lies over the stage, the view is centred in what is left of it.
   const resize = () => {
-    const rect = stage.getBoundingClientRect();
+    const rect = stage.getBoundingClientRect(), dock = readout ? readout.getBoundingClientRect() : null;
+    const covered = dock && dock.top < rect.bottom && dock.left < rect.right ? rect.right - dock.left : 0;
     renderer.setSize(rect.width, rect.height, false);
     camera.aspect = rect.width / Math.max(1, rect.height);
-    camera.updateProjectionMatrix();
+    freeAspect = (rect.width - covered) / Math.max(1, rect.height);
+    camera.setViewOffset(rect.width, rect.height, covered / 2, 0, rect.width, rect.height);
     markDirty();
   };
 

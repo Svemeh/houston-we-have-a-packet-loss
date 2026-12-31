@@ -30,7 +30,7 @@ useful alarm is on loss *outside* the handover second — which the hourly rollu
 
 ## Install
 
-The dashboard is at <http://localhost:2101>. Set your location once in the **Sky View** card. To update, download and run again. 
+The dashboard is at <http://localhost:2101>. Set your location once in the **Sky view** panel. To update, download and run again. 
 
 Platform:
 
@@ -200,7 +200,8 @@ The image runs as a non-root user, so the host must allow ping sockets. See the 
 
 ### Monitoring
 
-- **Live dashboard** — latency, loss, throughput, antenna power draw, link state and alarm strip, streamed over Server-Sent Events. Opens with 45 minutes of backfill; ranges up to 24 h.
+- **Live dashboard** — latency, loss, throughput, antenna power draw and link state, streamed over Server-Sent Events. It opens on your dish on the edge of the Earth: real sunlight, every Starlink satellite in its true position and height, and the path your packets take drawn on the horizon, red where they die. Each dot on that path is one real ping. Opens with 45 minutes of backfill; ranges up to 24 h.
+- **Apollo 13 clock** — your dish's uptime flies Odyssey around the Moon and back, one lap every 142:54:41. At 055:54:53 it goes silent for 1.8 s, as Apollo 13's telemetry did when the oxygen tank blew: Houston's first packet loss. Times from [NASA SP-4029](https://www.nasa.gov/wp-content/uploads/static/history/SP-4029/Apollo_13h_Timeline.htm) and the Apollo 13 Review Board.
 - **Incidents** — a list of loss stretches, latency spikes and dish-reported outages, filterable by kind. A loss is labelled by which targets dropped together (e.g. "internet lost, router and dish still answering").
 - **Per-hop pinger** — router (found from the default gateway), dish and Starlink PoP probed 20 times a second; Cloudflare and Google pinged once a second, at a random point in the second so no part of it is missed.
 - **Handover burst** — pings every 20 ms around each :12/:27/:42/:57 satellite reschedule, so the handover pause is measured directly. Shown on the diagnostics page: where in the 15 s slot loss falls, and RTT and lost pings around each handover.
@@ -217,7 +218,7 @@ The image runs as a non-root user, so the host must allow ping sockets. See the 
 - **Satellite sky view** — on the dashboard: every Starlink satellite above the horizon, propagated with SGP4 from SpaceX's own orbit predictions (Celestrak supplemental elements, refreshed every 2 h).
 - **Serving satellite and obstruction map** — names the satellite serving each 15 s slot by matching the arc it traces on the dish's obstruction map, and builds Houston's own obstruction map from those arcs, drawn as a 3D dome you can turn.
 - **Serving link** — a 3D view under the charts of the dish, tilted the way it reports, with a beam to the satellite it is talking to at the true elevation and azimuth, plus that satellite's range, altitude, one-way delay and the last handover. Drag to turn it.
-- **Sky view page** — `/sky`, opened from the Serving Link card: a full-page globe with every tracked satellite at its true altitude and the same serving-satellite panel. Click a satellite to see its orbit. NASA Blue Marble by day and city lights by night, Natural Earth 1:50m borders; three.js and the map data are served from the binary, so it works offline.
+- **Sky view page** — `/sky`: a full-page globe with every tracked satellite at its true altitude and the same serving-satellite panel. Click a satellite to see its orbit. NASA Blue Marble by day and city lights by night, Natural Earth 1:50m borders; three.js and the map data are served from the binary, so it works offline.
 
   ![Sky view page](docs/sky.png)
 
@@ -267,7 +268,7 @@ go run . -fake      # synthetic dish, no Starlink needed
 go run . -oneshot   # check dish + internet reachability and exit
 ```
 
-The dashboard's Sky View card asks for your location the first time and saves it to `data/settings.json`. To set it
+The dashboard's Sky view panel asks for your location the first time and saves it to `data/settings.json`. To set it
 outside the browser, use `HOUSTON_LAT` / `HOUSTON_LON` in the environment or in `.env`
 (see [`.env.example`](.env.example)); those win over the saved one.
 
@@ -326,8 +327,8 @@ Intervals, retention and thresholds live in [`const.go`](const.go).
 | `logFile.go` · `storage.go` | JSONL persistence, pruning, range reads, downsampling · the read interface the history routes use |
 | `hub.go` · `server.go` | SSE fan-out and HTTP routes |
 | `sky.go` · `settings.go` | Orbit element fetch/cache and SGP4 propagation · location saved from the dashboard |
-| `static/` | Dashboard (vanilla JS, canvas charts). `feed.js` streams the sky data for every panel, `readout.js` is the serving-satellite panel, `link.js` the 3D dish view, `globe.js` + `sky.html` the sky page, `diagnostics.html` + `diagnostics.js` + `handovers.js` the diagnostics page, `segments.js` the loss-segment rules shared with the dashboard's `minichain.js` card |
-| `static/vendor/` | three.js r128, topojson-client, Natural Earth 1:50m countries (world-atlas, requantised), NASA Blue Marble and Black Marble (2048 px) |
+| `static/` | Dashboard (vanilla JS, canvas charts). `feed.js` streams the sky data for every panel, `readout.js` is the serving-satellite panel, `link.js` the 3D dish view, `globe.js` + `sky.html` the sky page, `diagnostics.html` + `diagnostics.js` + `handovers.js` the diagnostics page, `scene.js` the Earth and satellites behind the dashboard, `path.js` the path on its horizon, `odyssey.js` the Apollo 13 clock, `segments.js` the loss-segment rules shared by both pages |
+| `static/vendor/` | three.js r128, topojson-client, Natural Earth 1:50m countries (world-atlas, requantised), NASA Blue Marble and Black Marble (2048 px), a land and city-light mask made from the last two, and the Jost typeface (SIL Open Font License) |
 | `install.sh` · `install.ps1` | Installers (macOS/Linux · Windows) |
 
 ## Testing
@@ -360,6 +361,6 @@ A `v*` tag runs the same CI checks before [`release.yml`](.github/workflows/rele
 ## Known limitations
 
 - The dish's own drop counter reports ~3 s late relative to the pings.
-- Satellite tracking clears the dish's obstruction map every 15 s, so the Starlink app shows little or no obstruction while Houston runs. Run with `-track-satellite=false` to keep the app's map; the dome then shows the dish's own map. Houston keeps its own map from the cells the dish traces each slot and uses that instead. Its obstruction % appears once 60 % of the sky above the service floor has been checked; until then the dashboard shows "BUILDING MAP". The resets don't affect how the dish works.
+- Satellite tracking clears the dish's obstruction map every 15 s, so the Starlink app shows little or no obstruction while Houston runs. Run with `-track-satellite=false` to keep the app's map; the dome then shows the dish's own map. Houston keeps its own map from the cells the dish traces each slot and uses that instead. Its obstruction % appears once 60 % of the sky above the service floor has been checked; until then the dashboard shows "Building the map". The resets don't affect how the dish works.
 - Houston's obstruction map doesn't know when the dish is moved to a new spot. Delete `data/obstructionMap.json` and restart after moving it.
-- The serving satellite is known only once its slot's arc has been traced, about 14 s into the slot. The Sky View, Serving Link and sky page therefore show the slot that just ended, not the one in progress.
+- The serving satellite is known only once its slot's arc has been traced, about 14 s into the slot. The dashboard and the sky page therefore show the slot that just ended, not the one in progress.

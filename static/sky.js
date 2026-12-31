@@ -65,14 +65,24 @@
   };
 
   const theme = {
-    edge: readVariable("--edge", "#232e3b"),
-    grid: readVariable("--grid", "#1b2531"),
-    amber: readVariable("--amber", "#f5b740"),
-    labelDim: readVariable("--label-dim", "#586675"),
-    label: readVariable("--label", "#8a97a6"),
-    aboveHorizon: "#4a6076",
-    mono: readVariable("--mono", "monospace"),
+    grid: readVariable("--line", "rgba(158, 200, 240, 0.13)"),
+    edge: readVariable("--line-strong", "rgba(158, 200, 240, 0.28)"),
+    amber: readVariable("--amber", "#ffc45c"),
+    labelDim: readVariable("--label-dim", "#7389a1"),
+    label: readVariable("--label", "#a3b7cc"),
+    surface: readVariable("--surface", "#0a111c"),
+    type: readVariable("--type", "sans-serif"),
+    aboveHorizon: "#46617f",
+    usable: "#dff1ff",
+    field: "rgba(146, 209, 255, 0.07)",
+    floor: "rgba(146, 209, 255, 0.5)",
   };
+  const RING_FONT_PX = 12;
+  const COMPASS_FONT_PX = 14;
+  const COMPASS_ROOM_PX = 20;
+  const ABOVE_DOT_PX = 1.8;
+  const USABLE_DOT_PX = 3;
+  const SERVING_DOT_PX = 4.5;
 
   // ---- Projection ------------------------------------------------------
   // Zenith at the centre, horizon at the rim, north up, azimuth clockwise.
@@ -117,15 +127,6 @@
       drawing.stroke();
     }
 
-    // Service floor: the dish ignores anything below this, cone or not, so it
-    // deserves a stronger line than the decorative rings.
-    if (latestSnapshot && latestSnapshot.service_floor_deg > 0) {
-      drawing.strokeStyle = theme.labelDim;
-      drawing.beginPath();
-      drawing.arc(centreX, centreY, radiusForElevation(latestSnapshot.service_floor_deg, radius), 0, Math.PI * 2);
-      drawing.stroke();
-    }
-
     drawing.strokeStyle = theme.edge;
     drawing.beginPath();
     drawing.arc(centreX, centreY, radius, 0, Math.PI * 2);
@@ -141,7 +142,7 @@
     drawing.stroke();
 
     drawing.fillStyle = theme.labelDim;
-    drawing.font = `10px ${theme.mono}`;
+    drawing.font = `${RING_FONT_PX}px ${theme.type}`;
 
     drawing.textAlign = "left";
     drawing.textBaseline = "middle";
@@ -163,10 +164,10 @@
     }
 
     drawing.fillStyle = theme.label;
-    drawing.font = `600 11px ${theme.mono}`;
+    drawing.font = `500 ${COMPASS_FONT_PX}px ${theme.type}`;
     drawing.textAlign = "center";
     for (const cardinal of CARDINAL_POINTS) {
-      const point = project(cardinal.azimuth, 0, centreX, centreY, radius + 13);
+      const point = project(cardinal.azimuth, 0, centreX, centreY, radius + 11);
       drawing.fillText(cardinal.label, point.x, point.y);
     }
   };
@@ -177,15 +178,15 @@
     drawing.save();
     drawing.beginPath();
     drawing.arc(centreX, centreY, radiusForElevation(snapshot.service_floor_deg, radius), 0, Math.PI * 2);
-    drawing.fillStyle = "rgba(245, 183, 64, 0.05)";
+    drawing.fillStyle = theme.field;
     drawing.fill();
-    drawing.strokeStyle = "rgba(245, 183, 64, 0.45)";
+    drawing.strokeStyle = theme.floor;
     drawing.lineWidth = 1;
     drawing.stroke();
 
     if (!snapshot.cone_is_assumed) {
       const aim = project(snapshot.cone_azimuth_deg, snapshot.cone_elevation_deg, centreX, centreY, radius);
-      drawing.strokeStyle = "rgba(245, 183, 64, 0.55)";
+      drawing.strokeStyle = theme.floor;
       drawing.beginPath();
       drawing.moveTo(aim.x - 5, aim.y);
       drawing.lineTo(aim.x + 5, aim.y);
@@ -201,23 +202,19 @@
       if (object.in_cone) continue;
       const point = project(object.az, object.el, centreX, centreY, radius);
       drawing.beginPath();
-      drawing.arc(point.x, point.y, 1.8, 0, Math.PI * 2);
+      drawing.arc(point.x, point.y, ABOVE_DOT_PX, 0, Math.PI * 2);
       drawing.fillStyle = theme.aboveHorizon;
       drawing.fill();
     }
 
-    drawing.save();
-    drawing.shadowColor = "rgba(245, 183, 64, 0.8)";
-    drawing.shadowBlur = 8;
     for (const object of objects) {
       if (!object.in_cone) continue;
       const point = project(object.az, object.el, centreX, centreY, radius);
       drawing.beginPath();
-      drawing.arc(point.x, point.y, 3.2, 0, Math.PI * 2);
-      drawing.fillStyle = theme.amber;
+      drawing.arc(point.x, point.y, USABLE_DOT_PX, 0, Math.PI * 2);
+      drawing.fillStyle = theme.usable;
       drawing.fill();
     }
-    drawing.restore();
   };
 
   const servingSlot = () => shared.currentSlot();
@@ -230,15 +227,17 @@
     const point = project(object.az, object.el, centreX, centreY, radius);
     drawing.save();
     drawing.strokeStyle = theme.amber;
-    drawing.globalAlpha = 0.8;
+    drawing.fillStyle = theme.amber;
     drawing.lineWidth = 1.5;
     drawing.beginPath();
     drawing.moveTo(centreX, centreY);
     drawing.lineTo(point.x, point.y);
     drawing.stroke();
-    drawing.globalAlpha = 1;
     drawing.beginPath();
-    drawing.arc(point.x, point.y, 7, 0, Math.PI * 2);
+    drawing.arc(point.x, point.y, SERVING_DOT_PX, 0, Math.PI * 2);
+    drawing.fill();
+    drawing.strokeStyle = theme.surface;
+    drawing.lineWidth = 2;
     drawing.stroke();
     drawing.restore();
   };
@@ -251,7 +250,7 @@
 
     const centreX = size / 2;
     const centreY = size / 2;
-    const radius = size / 2 - 22; // room for the cardinal labels
+    const radius = size / 2 - COMPASS_ROOM_PX;
 
     if (latestSnapshot && latestSnapshot.service_floor_deg > 0) {
       drawFieldOfView(latestSnapshot, centreX, centreY, radius);
@@ -273,12 +272,12 @@
 
   const describeCone = (snapshot) => {
     const usable = snapshot.service_floor_measured
-      ? `dish serves from above ${snapshot.service_floor_deg}° (measured)`
-      : `dish uses the sky above ${snapshot.service_floor_deg}°`;
-    if (snapshot.cone_is_assumed) return `${usable} · panel aim not reported yet`;
+      ? `Dish serves from above ${snapshot.service_floor_deg}° (measured)`
+      : `Dish uses the sky above ${snapshot.service_floor_deg}°`;
+    if (snapshot.cone_is_assumed) return `${usable}, panel aim not reported yet`;
     const tiltDeg = Math.round(90 - snapshot.cone_elevation_deg);
     const compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(snapshot.cone_azimuth_deg / 45) % 8];
-    return `${usable} · panel tilted ${tiltDeg}° toward ${compass}`;
+    return `${usable}, panel tilted ${tiltDeg}° toward ${compass}`;
   };
 
 
@@ -294,21 +293,21 @@
 
     if (!snapshot.location_set) {
       setStripState("state-caution");
-      setText(elements.headline, "NO LOCATION SET");
+      setText(elements.headline, "No location set");
       setText(elements.subtext, "set it below");
     } else if (snapshot.tracked_count === 0) {
       setStripState("state-caution");
-      setText(elements.headline, "NO ELEMENTS LOADED");
-      setText(elements.subtext, "waiting on celestrak");
+      setText(elements.headline, "No satellite elements yet");
+      setText(elements.subtext, "waiting on Celestrak");
     } else if (snapshot.in_cone_count === 0) {
       setStripState("state-caution");
-      setText(elements.headline, `NOTHING ABOVE ${snapshot.service_floor_deg}°`);
-      setText(elements.subtext, `${aboveHorizon} above horizon`);
+      setText(elements.headline, `Nothing above ${snapshot.service_floor_deg}°`);
+      setText(elements.subtext, `${aboveHorizon} above the horizon`);
     } else {
       setStripState("state-nominal");
       setText(elements.headline,
-        `${snapshot.in_cone_count} SATELLITE${snapshot.in_cone_count === 1 ? "" : "S"} IN VIEW`);
-      setText(elements.subtext, `${aboveHorizon} above horizon · ${snapshot.tracked_count} tracked`);
+        `${snapshot.in_cone_count} satellite${snapshot.in_cone_count === 1 ? "" : "s"} in view`);
+      setText(elements.subtext, `${aboveHorizon} above the horizon, ${snapshot.tracked_count.toLocaleString("en-US")} tracked`);
     }
 
     render();
@@ -424,11 +423,11 @@
       const live = ((latestSnapshot && latestSnapshot.objects) || []).find((object) => object.name === slot.best.satellite);
       const position = live || slot.best;
       setText(elements.servingName, slot.best.satellite);
-      setText(elements.servingDetail, `el ${Math.round(position.el)}° · az ${Math.round(position.az)}° · ${handover}`);
+      setText(elements.servingDetail, `${Math.round(position.el)}° up, bearing ${Math.round(position.az)}°, ${handover}`);
     } else {
-      setText(elements.servingName, "—");
+      setText(elements.servingName, "");
       const reason = slot ? SERVING_STATUS_TEXT[slot.status] || slot.status : "waiting for the first slot";
-      setText(elements.servingDetail, `${reason} · ${handover}`);
+      setText(elements.servingDetail, `${reason}, ${handover}`);
     }
   };
 

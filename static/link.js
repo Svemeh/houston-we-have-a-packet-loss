@@ -10,9 +10,9 @@
   const LIGHT_KM_PER_MS = 299.792458;
   const COMPASS_8 = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   const COMPASS_16 = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
-  const LABEL_FONT = "ui-monospace, SF Mono, Menlo, Consolas, monospace";
-  const LABEL_COLOURS = { text: "#dfe7ef", amber: "#f5b740", dim: "#8a97a6" };
-  const COLOURS = { amber: 0xf5b740, pulse: 0xfff1cc, label: 0x8a97a6, metal: 0x7d8792, panel: 0xc9d1d9, panelFace: 0xeef2f6, panelBack: 0x8e98a3, wing: 0x2f5f8f };
+  const LABEL_FONT = "Jost, Futura, system-ui, sans-serif";
+  const LABEL_COLOURS = { text: "#eaf3fb", amber: "#ffc45c", dim: "#a3b7cc" };
+  const COLOURS = { amber: 0xffc45c, pulse: 0xfff4dc, label: 0x92b4d4, metal: 0x6f849b, panel: 0xb9cadb, panelFace: 0xe6f1fb, panelBack: 0x8296ab, wing: 0x3a74b0 };
   const DEG = Math.PI / 180;
 
   const stage = document.getElementById("link-stage");
@@ -34,7 +34,7 @@
   } catch (error) {
     console.warn("serving link view disabled", error);
     stage.classList.add("is-unavailable");
-    setText(ui.caption, "3D VIEW NEEDS WEBGL");
+    setText(ui.caption, "The 3D view needs WebGL");
     return;
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -60,12 +60,12 @@
     texture.width = texture.height = size;
     const ctx = texture.getContext("2d");
     const fade = ctx.createRadialGradient(c, c, 0, c, c, c);
-    fade.addColorStop(0, "rgba(42, 55, 71, 0.55)");
-    fade.addColorStop(1, "rgba(42, 55, 71, 0)");
+    fade.addColorStop(0, "rgba(62, 104, 150, 0.42)");
+    fade.addColorStop(1, "rgba(62, 104, 150, 0)");
     ctx.fillStyle = fade;
     ctx.fillRect(0, 0, size, size);
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(138, 151, 166, 0.45)";
+    ctx.strokeStyle = "rgba(146, 190, 232, 0.5)";
     for (let quarter = 0; quarter < 4; quarter++) {
       const gap = 7 * DEG, start = quarter * Math.PI / 2;
       ctx.beginPath();
@@ -73,7 +73,7 @@
       ctx.stroke();
     }
     ctx.lineWidth = 2;
-    ctx.strokeStyle = "rgba(138, 151, 166, 0.15)";
+    ctx.strokeStyle = "rgba(146, 190, 232, 0.18)";
     for (const radius of [160, 320]) {
       ctx.beginPath();
       ctx.arc(c, c, radius, 0, 2 * Math.PI);
@@ -82,7 +82,7 @@
     for (let az = 15; az < 360; az += 15) {
       if (az % 90 === 0) continue;
       const major = az % 45 === 0, length = major ? 34 : 18, a = az * DEG;
-      ctx.strokeStyle = major ? "rgba(223, 231, 239, 0.6)" : "rgba(138, 151, 166, 0.4)";
+      ctx.strokeStyle = major ? "rgba(223, 240, 255, 0.6)" : "rgba(146, 190, 232, 0.4)";
       ctx.beginPath();
       ctx.moveTo(c + Math.sin(a) * (rim - length), c - Math.cos(a) * (rim - length));
       ctx.lineTo(c + Math.sin(a) * rim, c - Math.cos(a) * rim);
@@ -134,8 +134,8 @@
   glowCanvas.width = glowCanvas.height = 64;
   const glowContext = glowCanvas.getContext("2d");
   const glowGradient = glowContext.createRadialGradient(32, 32, 0, 32, 32, 32);
-  glowGradient.addColorStop(0, "rgba(245, 183, 64, 0.6)");
-  glowGradient.addColorStop(1, "rgba(245, 183, 64, 0)");
+  glowGradient.addColorStop(0, "rgba(255, 196, 92, 0.5)");
+  glowGradient.addColorStop(1, "rgba(255, 196, 92, 0)");
   glowContext.fillStyle = glowGradient;
   glowContext.fillRect(0, 0, 64, 64);
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(glowCanvas), depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -161,7 +161,7 @@
   scene.add(...linkParts);
 
   // Text drawn into the scene as sprites, so it moves with the model in the same frame.
-  const makeLabel = ({ colour = LABEL_COLOURS.text, weight = 400, size = 12, anchor = [0.5, 0.5] } = {}) => {
+  const makeLabel = ({ colour = LABEL_COLOURS.text, weight = 400, size = 14, anchor = [0.5, 0.5] } = {}) => {
     const ratio = 2;
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
@@ -172,6 +172,11 @@
     sprite.userData.anchor = anchor;
     sprite.renderOrder = 10;
     let current = null;
+    sprite.userData.redraw = () => {
+      const text = current;
+      current = null;
+      if (text !== null) sprite.userData.setText(text);
+    };
     sprite.userData.setText = (text) => {
       if (text === current) return;
       current = text;
@@ -208,12 +213,19 @@
     range: makeLabel({ anchor: [-0.05, 0.5] }),
     elevation: makeLabel({ colour: LABEL_COLOURS.dim, anchor: [1.1, 0.5] }),
     dish: makeLabel({ anchor: [0.5, 1.7] }),
-    N: makeLabel({ colour: LABEL_COLOURS.dim, weight: 600, size: 13 }),
-    E: makeLabel({ colour: LABEL_COLOURS.dim, weight: 600, size: 13 }),
-    S: makeLabel({ colour: LABEL_COLOURS.dim, weight: 600, size: 13 }),
-    W: makeLabel({ colour: LABEL_COLOURS.dim, weight: 600, size: 13 }),
+    N: makeLabel({ colour: LABEL_COLOURS.dim, weight: 500, size: 15 }),
+    E: makeLabel({ colour: LABEL_COLOURS.dim, weight: 500, size: 15 }),
+    S: makeLabel({ colour: LABEL_COLOURS.dim, weight: 500, size: 15 }),
+    W: makeLabel({ colour: LABEL_COLOURS.dim, weight: 500, size: 15 }),
   };
   const linkLabels = [labels.satellite, labels.range, labels.elevation];
+  // Labels drawn before the font arrived are drawn again with it.
+  if (document.fonts) {
+    document.fonts.load(`14px ${LABEL_FONT}`).then(() => {
+      for (const sprite of Object.values(labels)) sprite.userData.redraw();
+      markDirty();
+    });
+  }
 
   const setLine = (object, points) => {
     object.geometry.dispose();
@@ -234,19 +246,19 @@
     const towardDeg = known ? sky.cone_azimuth_deg : 0;
     tilt.rotation.x = -tiltDeg * DEG;
     aim.rotation.y = -towardDeg * DEG;
-    return known ? `DISH · tilted ${Math.round(tiltDeg)}° toward ${COMPASS_8[Math.round(towardDeg / 45) % 8]}` : "DISH · aim not reported yet";
+    return known ? `dish, tilted ${Math.round(tiltDeg)}° toward ${COMPASS_8[Math.round(towardDeg / 45) % 8]}` : "dish, aim not reported yet";
   };
 
   const linkStatus = () => {
     const serving = shared.serving;
     if (!serving) return "";
-    if (!serving.enabled) return "TRACKING OFF";
-    if (shared.sky && shared.sky.tracked_count === 0) return "WAITING ON CELESTRAK";
+    if (!serving.enabled) return "Satellite tracking is off";
+    if (shared.sky && shared.sky.tracked_count === 0) return "Waiting on Celestrak";
     const slot = shared.currentSlot();
-    if (!slot) return "WAITING FOR A SLOT";
-    if (slot.status === "stale_elements") return "ELEMENTS TOO OLD";
-    if (slot.status !== "matched") return "NO MATCH THIS SLOT";
-    return "NOT IN THE LIVE SKY";
+    if (!slot) return "Waiting for a slot";
+    if (slot.status === "stale_elements") return "Satellite elements too old";
+    if (slot.status !== "matched") return "No match this slot";
+    return "Not in the live sky";
   };
 
   // ---- Camera and input -----------------------------------------------------
@@ -302,7 +314,7 @@
     placeCamera();
     const dishText = updateDish();
 
-    const object = shared.servingObject();
+    const object = shared.location ? shared.servingObject() : null;
     let gliding = false;
     if (object) {
       const goal = direction(object.az, object.el);
@@ -346,11 +358,11 @@
       setLine(azimuthArc, azPoints);
 
       const height = shared.location ? Math.round(shared.geo.heightOf(shared.location, object)) : null;
-      placeLabel(labels.satellite, position.clone().add(new THREE.Vector3(0, 0.25, 0)), `${object.name}${height === null ? "" : ` · ${height} km up`}`);
+      placeLabel(labels.satellite, position.clone().add(new THREE.Vector3(0, 0.25, 0)), `${object.name}${height === null ? "" : `, ${height} km high`}`);
       placeLabel(labels.elevation, direction(azDeg, elDeg / 2, 0.95).add(dishCentre), `${Math.round(object.el)}°`);
       placeLabel(labels.range, dishCentre.clone().addScaledVector(beam, length * 0.62),
-        `${Math.round(object.range_km)} km · ${(object.range_km / LIGHT_KM_PER_MS).toFixed(1)} ms`);
-      setText(ui.direction, `${Math.round(object.az) % 360}° ${COMPASS_16[Math.round(object.az / 22.5) % 16]} · ${Math.round(object.el)}° UP`);
+        `${Math.round(object.range_km)} km, ${(object.range_km / LIGHT_KM_PER_MS).toFixed(1)} ms`);
+      setText(ui.direction, `${Math.round(object.az) % 360}° ${COMPASS_16[Math.round(object.az / 22.5) % 16]}, ${Math.round(object.el)}° up`);
     } else {
       for (const sprite of linkLabels) sprite.visible = false;
       setText(ui.direction, linkStatus());
@@ -399,6 +411,6 @@
   }).observe(stage);
   document.addEventListener("visibilitychange", markDirty);
   for (const kind of ["sky", "serving", "location"]) window.addEventListener(`houston:${kind}`, markDirty);
-  setText(ui.caption, "ANGLES TRUE · DISTANCE NOT TO SCALE");
+  setText(ui.caption, "Angles are true, distance is not to scale");
   resize();
 })();

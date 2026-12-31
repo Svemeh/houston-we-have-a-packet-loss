@@ -12,6 +12,8 @@
   const REFETCH_RANGES_LONGER_THAN_MS = 15 * 60 * 1000;
   const MIN_GAP_MS = 3000;
   const GAP_MULTIPLIER = 2.5;
+  const AXIS_FONT_PX = 11.5;
+  const LANE_WIDTH_PX = 1.5;
 
   const segments = window.houstonSegments;
   const { DISH, CLOUDFLARE, GOOGLE, POP, SPACE_STATES, SEGMENTS, DISH_REPORT_AFTER_MS, CHAIN_WINDOW_MS } = segments;
@@ -202,12 +204,12 @@
     const share = (lost, sent) => `<b class="tabular-num">${sent ? fmtPct((100 * lost) / sent) : "—"}</b>`;
     const parts = Object.entries(probes).map(([key, [sent, lost]]) => `${key === "pop" ? "PoP" : key} ${share(lost, sent)}`);
     if (pairs) parts.push(`internet pings ${share(pingLost, pairs)}`, `PoP probes sent with them ${share(popLost, pairs)}`);
-    byId("pair-compare").innerHTML = `<span>lost: ${parts.join(" · ")}</span>`;
+    byId("pair-compare").innerHTML = `<span>Lost: ${parts.join(", ")}</span>`;
   };
 
   const drawStrip = () => {
     const { context, width, height } = prepareCanvas(byId("strip"));
-    context.fillStyle = css("--edge");
+    context.fillStyle = css("--line-strong");
     context.fillRect(0, height / 2 - 0.5, width, 1);
     const counts = { lan: 0, dish: 0, space: 0, beyond: 0, unknown: 0 };
     const start = windowStart();
@@ -240,8 +242,8 @@
   const lanes = () => [
     { key: "router", segment: "lan", label: state.routerIp ? `router ${state.routerIp}` : "router (not pinged)", ip: state.routerIp },
     { key: "dish", segment: "dish", label: `dish ${DISH}`, ip: DISH },
-    { key: "pop", segment: "space", label: "PoP gateway · our probe", ip: POP },
-    { key: "space", segment: "space", label: "dish → PoP · the dish's own ping", tel: true },
+    { key: "pop", segment: "space", label: "PoP gateway, our probe", ip: POP },
+    { key: "space", segment: "space", label: "dish → PoP, the dish's own ping", tel: true },
     { key: "cloudflare", segment: "beyond", label: `Cloudflare ${CLOUDFLARE}`, ip: CLOUDFLARE },
     { key: "google", segment: "beyond", label: `Google ${GOOGLE}`, ip: GOOGLE },
   ];
@@ -282,7 +284,7 @@
     context.fillStyle = css("--grid");
     context.fillRect(0, height - 2, width, 1);
     context.fillStyle = css("--label-dim");
-    context.font = `10px ${css("--mono")}`;
+    context.font = `${AXIS_FONT_PX}px ${css("--type")}`;
     context.fillText(`${Math.round(top)} ms`, 4, 10);
 
     const color = css(SEGMENTS[lane.segment].color);
@@ -297,7 +299,7 @@
 
     const gapMs = Math.max(MIN_GAP_MS, GAP_MULTIPLIER * (lane.tel ? state.telBucketMs : state.hopBucketMs));
     context.strokeStyle = color;
-    context.lineWidth = 1.2;
+    context.lineWidth = LANE_WIDTH_PX;
     context.beginPath();
     let previous = null;
     for (const point of points) {
@@ -322,18 +324,22 @@
     let lossText = `${lostTotal} s lost`;
     if (lane.tel) lossText = `dish drop in ${lostTotal} ${state.telBucketMs > 1000 ? "buckets" : "s"}`;
     else if (fast) lossText = `drop ${fmtPct(sentTotal ? (100 * lostTotal) / sentTotal : null)}`;
-    const note = lane.ip === POP && !points.length ? "not probed" : `${fmtMs(latest && latest.rtt)} now · ${lossText}`;
+    const note = lane.ip === POP && !points.length ? "not probed" : `${fmtMs(latest && latest.rtt)} now, ${lossText}`;
     byId(`lane-note-${lane.key}`).textContent = lane.ip || lane.tel ? note : "";
   };
 
+  // The chain sits on the Earth's edge, like the path on the dashboard.
+  const LIMB = { x: 400, top: 148, radius: 1100, from: -40, to: 900 };
+  const limbY = (x) => LIMB.top + LIMB.radius - Math.sqrt(LIMB.radius ** 2 - (x - LIMB.x) ** 2);
+  const limbArc = (from, to) => `M${from} ${limbY(from)}A${LIMB.radius} ${LIMB.radius} 0 0 1 ${to} ${limbY(to)}`;
   const NODE = {
-    mac: [30, 150],
-    router: [150, 150],
-    dish: [270, 150],
-    sat: [380, 46],
-    pop: [490, 150],
-    cloudflare: [690, 120],
-    google: [690, 180],
+    mac: [50, limbY(50)],
+    router: [165, limbY(165)],
+    dish: [280, limbY(280)],
+    sat: [395, 44],
+    pop: [510, limbY(510)],
+    cloudflare: [720, 150],
+    google: [720, 214],
   };
   const SVG_NS = "http://www.w3.org/2000/svg";
   const chainParts = {};
@@ -348,13 +354,14 @@
 
   const buildChain = () => {
     const svg = byId("chain");
-    const [macX, macY] = NODE.mac, [routerX] = NODE.router, [dishX] = NODE.dish, [satX, satY] = NODE.sat, [popX, popY] = NODE.pop;
+    const [macX] = NODE.mac, [routerX] = NODE.router, [dishX, dishY] = NODE.dish, [satX, satY] = NODE.sat, [popX, popY] = NODE.pop;
+    svgEl(svg, "path", { d: limbArc(LIMB.from, LIMB.to), class: "chain-limb" });
     const paths = {
-      lan: `M${macX} ${macY}L${routerX} ${macY}`,
-      dish: `M${routerX} ${macY}L${dishX} ${macY}`,
-      space: `M${dishX} ${macY}Q${dishX + 30} ${satY + 30} ${satX} ${satY}Q${popX - 30} ${satY + 30} ${popX} ${popY}`,
-      cloudflare: `M${popX} ${popY}L${popX + 50} ${popY}C${popX + 95} ${popY} ${popX + 95} ${NODE.cloudflare[1]} ${popX + 140} ${NODE.cloudflare[1]}L${NODE.cloudflare[0]} ${NODE.cloudflare[1]}`,
-      google: `M${popX} ${popY}L${popX + 50} ${popY}C${popX + 95} ${popY} ${popX + 95} ${NODE.google[1]} ${popX + 140} ${NODE.google[1]}L${NODE.google[0]} ${NODE.google[1]}`,
+      lan: limbArc(macX, routerX),
+      dish: limbArc(routerX, dishX),
+      space: `M${dishX} ${dishY}L${satX} ${satY}Q${popX - 30} ${satY + 30} ${popX} ${popY}`,
+      cloudflare: `${limbArc(popX, popX + 40)}C${popX + 90} ${limbY(popX + 90)} ${popX + 85} ${NODE.cloudflare[1]} ${popX + 130} ${NODE.cloudflare[1]}L${NODE.cloudflare[0]} ${NODE.cloudflare[1]}`,
+      google: `${limbArc(popX, popX + 40)}C${popX + 90} ${limbY(popX + 90)} ${popX + 85} ${NODE.google[1]} ${popX + 130} ${NODE.google[1]}L${NODE.google[0]} ${NODE.google[1]}`,
     };
     for (const [key, d] of Object.entries(paths)) chainParts[key] = { path: svgEl(svg, "path", { d, class: "chain-seg" }) };
 
@@ -362,11 +369,11 @@
       chainParts[key].rtt = svgEl(svg, "text", { x, y, class: "chain-value", "text-anchor": "middle" }, "—");
       chainParts[key].loss = svgEl(svg, "text", { x, y: y + 15, class: "chain-note", "text-anchor": "middle" }, "");
     };
-    labelAt("lan", (macX + routerX) / 2, macY - 30);
-    labelAt("dish", (routerX + dishX) / 2, macY - 30);
-    labelAt("space", satX, popY - 22);
-    labelAt("cloudflare", popX + 100, NODE.cloudflare[1] - 20);
-    labelAt("google", popX + 100, NODE.google[1] + 22);
+    labelAt("lan", (macX + routerX) / 2, limbY((macX + routerX) / 2) - 28);
+    labelAt("dish", (routerX + dishX) / 2, limbY((routerX + dishX) / 2) - 28);
+    labelAt("space", satX, LIMB.top + 26);
+    labelAt("cloudflare", popX + 150, NODE.cloudflare[1] - 26);
+    labelAt("google", popX + 150, NODE.google[1] + 20);
 
     const nodes = [["mac", "this machine", "below"], ["router", "router", "below"], ["dish", "dish", "below"], ["pop", "PoP", "below"], ["cloudflare", CLOUDFLARE, "right"], ["google", GOOGLE, "right"]];
     for (const [key, label, place] of nodes) {
@@ -375,9 +382,9 @@
       const text = place === "right" ? { x: x + 13, y: y + 4, "text-anchor": "start" } : { x, y: y + 28, "text-anchor": "middle" };
       chainParts[`node-${key}`] = svgEl(svg, "text", { ...text, class: "chain-label" }, label);
     }
-    svgEl(svg, "rect", { x: satX - 8, y: satY - 8, width: 16, height: 16, rx: 3, class: "chain-sat" });
-    const satLine = svgEl(svg, "text", { x: satX + 16, y: satY + 4, "text-anchor": "start" });
-    chainParts.satName = svgEl(satLine, "tspan", { class: "chain-value" }, "satellite ?");
+    svgEl(svg, "path", { d: "M-8 -9h3.5v18h-3.5zM4.5 -9h3.5v18h-3.5zM-8 -1.7h16v3.4h-16z", transform: `translate(${satX} ${satY})`, class: "chain-sat" });
+    const satLine = svgEl(svg, "text", { x: satX + 18, y: satY - 4, "text-anchor": "start" });
+    chainParts.satName = svgEl(satLine, "tspan", { class: "chain-value" }, "satellite unknown");
     chainParts.satNote = svgEl(satLine, "tspan", { class: "chain-note", dx: 8 }, "");
   };
 
@@ -401,7 +408,7 @@
     const lossText = (key) => {
       const all = counts[key], whole = chain.full[key];
       if (!all) return "no loss";
-      return [whole ? `lost ${whole} s` : "", all > whole ? `drop in ${all - whole} s` : ""].filter(Boolean).join(" · ");
+      return [whole ? `lost ${whole} s` : "", all > whole ? `drop in ${all - whole} s` : ""].filter(Boolean).join(", ");
     };
     const recentPop = recent.map((point) => point.hops[POP]).filter(Boolean);
     const popSent = recentPop.reduce((sum, hop) => sum + hop.sent, 0);
@@ -414,8 +421,8 @@
     const routerPinged = recent.some((point) => state.routerIp && point.hops[state.routerIp]);
     setSegment("lan", routerPinged ? fmtMs(rttOf(state.routerIp)) : "not pinged", routerPinged ? lossText("lan") : "", states.lan, noData || !routerPinged);
     setSegment("dish", fmtMs(rttOf(DISH)), lossText("dish"), states.dish, noData);
-    const popValue = probePct == null ? `PoP ${fmtMs(popMs)}` : `PoP ${fmtMs(popMs)} · drop ${fmtPct(probePct)}`;
-    setSegment("space", popValue, `${lossText("space")} · dish ${fmtPct(dropPct)}`, states.space, probedPopMs == null && !recentTel.length);
+    const popValue = probePct == null ? `PoP ${fmtMs(popMs)}` : `PoP ${fmtMs(popMs)}, drop ${fmtPct(probePct)}`;
+    setSegment("space", popValue, `${lossText("space")}, dish says ${fmtPct(dropPct)}`, states.space, probedPopMs == null && !recentTel.length);
     for (const [key, ip] of [["cloudflare", CLOUDFLARE], ["google", GOOGLE]]) {
       const rtt = rttOf(ip);
       const beyond = rtt != null && popMs != null ? `+${Math.max(0, Math.round(rtt - popMs))} ms${probedPopMs == null ? " est." : ""}` : "—";
@@ -426,9 +433,11 @@
     const slot = shared.currentSlot ? shared.currentSlot() : null;
     if (slot && slot.status === "matched" && slot.best) {
       chainParts.satName.textContent = slot.best.satellite;
+      chainParts.satName.setAttribute("class", "chain-value is-satellite");
       chainParts.satNote.textContent = "";
     } else {
-      chainParts.satName.textContent = "satellite ?";
+      chainParts.satName.textContent = "satellite unknown";
+      chainParts.satName.setAttribute("class", "chain-value");
       chainParts.satNote.textContent = slot ? slot.status.replace(/_/g, " ") : "";
     }
 
@@ -442,7 +451,7 @@
     const point = state.hops[hopIndex];
     const telIndex = firstIndexAtOrAfter(state.tel, t - 1000);
     const tel = state.tel[telIndex];
-    if (!point || Math.abs(point.t - t) > Math.max(3000, 2 * state.hopBucketMs)) return `${clock(t)} · no data`;
+    if (!point || Math.abs(point.t - t) > Math.max(3000, 2 * state.hopBucketMs)) return `${clock(t)}, no data`;
     const dishDropped = tel && Math.abs(tel.t - t) <= Math.max(1000, state.telBucketMs) && dishSawDrop(tel);
     const segment = classify(point) || (dishDropped ? "space" : null);
     const hop = (ip) => {
@@ -450,8 +459,8 @@
       if (!result) return "—";
       if (!result.lost) return fmtMs(result.rtt);
       if (result.sent > 1) return `${fmtMs(result.rtt)} ${result.lost}/${result.sent} lost`;
-      if (result.popUp) return "ping lost · PoP probe answered";
-      if (result.popDown) return "ping lost · PoP probe lost";
+      if (result.popUp) return "ping lost (PoP probe answered)";
+      if (result.popDown) return "ping lost (PoP probe lost too)";
       return "ping lost";
     };
     const parts = [
@@ -464,12 +473,12 @@
       `${CLOUDFLARE} ${hop(CLOUDFLARE)}`,
       `${GOOGLE} ${hop(GOOGLE)}`,
     ];
-    return parts.filter(Boolean).join(" · ");
+    return parts.filter(Boolean).join(", ");
   };
 
   const updateHoverReadout = () => {
     const marker = state.hoverMs ?? state.pinnedMs;
-    byId("hover-readout").textContent = marker == null ? "hover the strip or a lane · click the strip to pin a moment" : `${state.pinnedMs != null && state.hoverMs == null ? "pinned · " : ""}${describeMoment(marker)}`;
+    byId("hover-readout").textContent = marker == null ? "Hover the strip or a lane. Click the strip to pin a moment." : `${state.pinnedMs != null && state.hoverMs == null ? "Pinned: " : ""}${describeMoment(marker)}`;
   };
 
   const attachHover = (canvas) => {
