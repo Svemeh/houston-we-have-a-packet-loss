@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -15,33 +18,46 @@ import (
 var version = "dev"
 
 func main() {
-	dishAddress := flag.String("addr", DefaultDishAddress, "Starlink dish gRPC address")
-	webListenAddress := flag.String("web", DefaultWebAddress, "dashboard listen address")
-	logPath := flag.String("log", DefaultLogFilePath, "telemetry log file (JSONL)")
-	oneShot := flag.Bool("oneshot", false, "run a one-shot connectivity check and exit")
-	useFake := flag.Bool("fake", false, "generate fake data instead of polling from the antenna")
-	requestTimeout := flag.Duration("timeout", DefaultRequestTimeout, "per-request timeout")
-	hopsLogPath := flag.String("hops-log", DefaultHopsLogPath, "per-hop ping log file (JSONL)")
-	noHops := flag.Bool("no-hops", false, "don't ping the hops along the path")
-	routerAddress := flag.String("router", RouterAuto, "LAN router to ping: an IP, \"auto\" (default gateway) or \"none\"")
-	outageLogPath := flag.String("outage-log", DefaultOutageLogPath, "dish outage log file (JSONL)")
-	rollupLogPath := flag.String("rollup-log", DefaultRollupLogPath, "hourly hop summary log file (JSONL)")
-	handoverLogPath := flag.String("handover-log", DefaultHandoverLogPath, "handover burst log file (JSONL)")
-	trackSatellite := flag.Bool("track-satellite", DefaultTrackSatellite, "identify the serving satellite every 15 s (clears the dish's obstruction map each slot)")
-	servingLogPath := flag.String("serving-log", DefaultServingLogPath, "serving satellite log file (JSONL)")
-	obstructionMapPath := flag.String("obstruction-map", DefaultObstructionMapPath, "Houston's own obstruction map, built while -track-satellite runs (JSON)")
-	showVersion := flag.Bool("version", false, "print the version and exit")
-	flag.Parse()
+	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run is the whole program: it parses args, runs until ctx ends or a signal
+// arrives, and returns the process exit code.
+func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dishAddress := flags.String("addr", DefaultDishAddress, "Starlink dish gRPC address")
+	webListenAddress := flags.String("web", DefaultWebAddress, "dashboard listen address")
+	logPath := flags.String("log", DefaultLogFilePath, "telemetry log file (JSONL)")
+	oneShot := flags.Bool("oneshot", false, "run a one-shot connectivity check and exit")
+	useFake := flags.Bool("fake", false, "generate fake data instead of polling from the antenna")
+	requestTimeout := flags.Duration("timeout", DefaultRequestTimeout, "per-request timeout")
+	hopsLogPath := flags.String("hops-log", DefaultHopsLogPath, "per-hop ping log file (JSONL)")
+	noHops := flags.Bool("no-hops", false, "don't ping the hops along the path")
+	routerAddress := flags.String("router", RouterAuto, "LAN router to ping: an IP, \"auto\" (default gateway) or \"none\"")
+	outageLogPath := flags.String("outage-log", DefaultOutageLogPath, "dish outage log file (JSONL)")
+	rollupLogPath := flags.String("rollup-log", DefaultRollupLogPath, "hourly hop summary log file (JSONL)")
+	handoverLogPath := flags.String("handover-log", DefaultHandoverLogPath, "handover burst log file (JSONL)")
+	trackSatellite := flags.Bool("track-satellite", DefaultTrackSatellite, "identify the serving satellite every 15 s (clears the dish's obstruction map each slot)")
+	servingLogPath := flags.String("serving-log", DefaultServingLogPath, "serving satellite log file (JSONL)")
+	obstructionMapPath := flags.String("obstruction-map", DefaultObstructionMapPath, "Houston's own obstruction map, built while -track-satellite runs (JSON)")
+	showVersion := flags.Bool("version", false, "print the version and exit")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 
 	if *showVersion {
-		fmt.Println(version)
-		return
+		fmt.Fprintln(stdout, version)
+		return 0
 	}
 
 	collector, err := newCollector(*useFake, *dishAddress)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ %v\n", err)
+		return 1
 	}
 
 	defer collector.Close()
@@ -50,59 +66,59 @@ func main() {
 	// The ping runs even when the dish is unreachable
 	if *oneShot {
 		checkFailed := false
-		if err := runConnectivityCheck(collector, *requestTimeout); err != nil {
-			fmt.Fprintf(os.Stderr, "✗ could not reach Starlink dish at %s: %v\n", *dishAddress, err)
+		if err := runConnectivityCheck(stdout, collector, *requestTimeout); err != nil {
+			fmt.Fprintf(stderr, "✗ could not reach Starlink dish at %s: %v\n", *dishAddress, err)
 			checkFailed = true
 		}
-		if !*noHops && !runPingCheck(HopEndTarget) {
+		if !*noHops && !runPingCheck(stdout, stderr, HopEndTarget) {
 			checkFailed = true
 		}
 		if checkFailed {
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	logFile, err := OpenLogFile[TelemetrySample](*logPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ opening log file %q: %v\n", *logPath, err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ opening log file %q: %v\n", *logPath, err)
+		return 1
 	}
 	defer logFile.Close()
 
 	hopsLogFile, err := OpenLogFile[HopSample](*hopsLogPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ opening hops log file %q: %v\n", *hopsLogPath, err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ opening hops log file %q: %v\n", *hopsLogPath, err)
+		return 1
 	}
 	defer hopsLogFile.Close()
 
 	handoverLogFile, err := OpenLogFile[HandoverSample](*handoverLogPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ opening handover log file %q: %v\n", *handoverLogPath, err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ opening handover log file %q: %v\n", *handoverLogPath, err)
+		return 1
 	}
 	defer handoverLogFile.Close()
 
 	servingLogFile, err := OpenLogFile[ServingSlot](*servingLogPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ opening serving log file %q: %v\n", *servingLogPath, err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ opening serving log file %q: %v\n", *servingLogPath, err)
+		return 1
 	}
 	defer servingLogFile.Close()
 
 	outageLogFile, err := OpenLogFile[DishOutage](*outageLogPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ opening outage log file %q: %v\n", *outageLogPath, err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ opening outage log file %q: %v\n", *outageLogPath, err)
+		return 1
 	}
 	defer outageLogFile.Close()
 
 	// Not pruned: it is the long-term record, and the raw samples behind it are.
 	rollupLogFile, err := OpenLogFile[HopRollup](*rollupLogPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ opening rollup log file %q: %v\n", *rollupLogPath, err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ opening rollup log file %q: %v\n", *rollupLogPath, err)
+		return 1
 	}
 	defer rollupLogFile.Close()
 
@@ -111,8 +127,8 @@ func main() {
 
 	observer, locationSource, err := LoadObserver(DefaultSettingsPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "✗ %v\n", err)
+		return 1
 	}
 	if locationSource == "" {
 		log.Printf("sky: no location set yet; the dashboard will ask for it")
@@ -141,8 +157,11 @@ func main() {
 	pingHub := NewHub[PingSample](int(BackfillWindow / PingInterval))
 	pingHub.SeedHistory(pingSamplesFrom(priorHops, HopEndTarget))
 
-	ctx, stopSignalWatch := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stopSignalWatch := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stopSignalWatch()
+	ctx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	var workers sync.WaitGroup
 
 	var mapSource ObstructionMapSource
 	var obstructionMapper *ObstructionMapper
@@ -151,7 +170,7 @@ func main() {
 			log.Print("serving satellite: tracking on; the dish's obstruction map is cleared every 15 s, Houston keeps its own")
 			mapSource = source
 			obstructionMapper = LoadObstructionMapper(*obstructionMapPath, tracker.ServiceFloor)
-			go obstructionMapper.Run(ctx)
+			workers.Go(func() { obstructionMapper.Run(ctx) })
 		} else {
 			log.Print("serving satellite: not available from this collector, not tracking")
 		}
@@ -162,10 +181,12 @@ func main() {
 		dishMapSource, _ = collector.(ObstructionMapSource)
 	}
 
-	go pollLoop(ctx, collector, hub, logFile, tracker, obstructionMapper)
-	go pruneLoop(ctx, logFile, hopsLogFile, outageLogFile, handoverLogFile, servingLogFile)
-	go tracker.Run(ctx)
-	go relayHopTarget(ctx, hopsHub, pingHub, HopEndTarget)
+	workers.Go(func() { pollLoop(ctx, DefaultPollInterval, collector, hub, logFile, tracker, obstructionMapper) })
+	workers.Go(func() {
+		pruneLoop(ctx, LogPruneInterval, logFile, hopsLogFile, outageLogFile, handoverLogFile, servingLogFile)
+	})
+	workers.Go(func() { tracker.Run(ctx) })
+	workers.Go(func() { relayHopTarget(ctx, hopsHub, pingHub, HopEndTarget) })
 	if !*noHops {
 		router := resolveRouter(*routerAddress)
 		if router != "" {
@@ -173,13 +194,16 @@ func main() {
 		}
 		popProber := NewPopProber()
 		hopPinger := NewHopPinger(hopTargets(router), hopsHub, hopsLogFile, popProber)
-		go hopPinger.Run(ctx)
-		go popProber.KeepCurrent(ctx, hopPinger)
-		go NewHandoverProber(HandoverBurstTarget, handoverLogFile).Run(ctx)
-		go rollupLoop(ctx, *hopsLogPath, *logPath, *handoverLogPath, rollupLogFile, *rollupLogPath)
+		handoverProber := NewHandoverProber(HandoverBurstTarget, handoverLogFile)
+		workers.Go(func() { hopPinger.Run(ctx) })
+		workers.Go(func() { popProber.KeepCurrent(ctx, hopPinger) })
+		workers.Go(func() { handoverProber.Run(ctx) })
+		workers.Go(func() {
+			rollupLoop(ctx, RollupInterval, *hopsLogPath, *logPath, *handoverLogPath, rollupLogFile, *rollupLogPath)
+		})
 	}
 	if outageSource, ok := collector.(OutageSource); ok {
-		go outageLoop(ctx, outageSource, outageLogFile, *outageLogPath)
+		workers.Go(func() { outageLoop(ctx, OutagePollInterval, outageSource, outageLogFile, *outageLogPath) })
 	} else {
 		log.Print("dish outages: not available from this collector, not polling")
 	}
@@ -190,10 +214,10 @@ func main() {
 			log.Printf("warning: could not load prior serving slots: %v", err)
 		}
 		servingTracker = NewServingTracker(mapSource, tracker, servingLogFile, *requestTimeout, priorServing, obstructionMapper)
-		go servingTracker.Run(ctx)
+		workers.Go(func() { servingTracker.Run(ctx) })
 	}
 
-	if err := serveDashboard(ctx, *webListenAddress, dashboardSources{
+	serveErr := serveDashboard(ctx, *webListenAddress, dashboardSources{
 		telemetryHub:     hub,
 		pingHub:          pingHub,
 		hopsHub:          hopsHub,
@@ -209,22 +233,23 @@ func main() {
 		handoverLogPath:  *handoverLogPath,
 		servingLogPath:   *servingLogPath,
 		settingsPath:     DefaultSettingsPath,
-	}); err != nil {
-		fmt.Fprintf(os.Stderr, "✗ server error: %v\n", err)
-		os.Exit(1)
+	})
+	stopWorkers()
+	workers.Wait()
+	if serveErr != nil {
+		fmt.Fprintf(stderr, "✗ server error: %v\n", serveErr)
+		return 1
 	}
 	if obstructionMapper != nil {
 		if err := obstructionMapper.Save(time.Now()); err != nil {
 			log.Printf("obstruction map save failed: %v", err)
 		}
 	}
+	return 0
 }
 
-// pollLoop polls the dish every second; obstruction is nil unless Houston's own obstruction map replaces the dish's readings.
-func pollLoop(ctx context.Context, collector TelemetryCollector, hub *Hub[TelemetrySample], logFile *LogFile[TelemetrySample], tracker *SkyTracker, obstruction *ObstructionMapper) {
-	ticker := time.NewTicker(DefaultPollInterval)
-	defer ticker.Stop()
-
+// pollLoop polls the dish every interval; obstruction is nil unless Houston's own obstruction map replaces the dish's readings.
+func pollLoop(ctx context.Context, interval time.Duration, collector TelemetryCollector, hub *Hub[TelemetrySample], logFile *LogFile[TelemetrySample], tracker *SkyTracker, obstruction *ObstructionMapper) {
 	loggedBoresight := false
 
 	pollOnce := func() {
@@ -255,15 +280,7 @@ func pollLoop(ctx context.Context, collector TelemetryCollector, hub *Hub[Teleme
 		}
 	}
 
-	pollOnce() // one immediate poll so /events isn't blank on first connect
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			pollOnce()
-		}
-	}
+	runEvery(ctx, interval, pollOnce) // one immediate poll so /events isn't blank on first connect
 }
 
 // prunable is any log pruneLoop can trim.
@@ -272,10 +289,7 @@ type prunable interface {
 }
 
 // pruneLoop prunes each log file to defined size in consts.go "LogRetention"
-func pruneLoop(ctx context.Context, logFiles ...prunable) {
-	ticker := time.NewTicker(LogPruneInterval)
-	defer ticker.Stop()
-
+func pruneLoop(ctx context.Context, interval time.Duration, logFiles ...prunable) {
 	prune := func() {
 		cutoff := time.Now().Add(-LogRetention)
 		for _, logFile := range logFiles {
@@ -284,19 +298,26 @@ func pruneLoop(ctx context.Context, logFiles ...prunable) {
 			}
 		}
 	}
-	prune()
+	runEvery(ctx, interval, prune)
+}
+
+// runEvery runs tick now and then every interval until ctx ends.
+func runEvery(ctx context.Context, interval time.Duration, tick func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	tick()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			prune()
+			tick()
 		}
 	}
 }
 
 // runConnectivityCheck performs a single poll and prints a human-readable summary.
-func runConnectivityCheck(collector TelemetryCollector, timeout time.Duration) error {
+func runConnectivityCheck(stdout io.Writer, collector TelemetryCollector, timeout time.Duration) error {
 	ctx, cancelTimeout := context.WithTimeout(context.Background(), timeout)
 	defer cancelTimeout()
 
@@ -305,36 +326,36 @@ func runConnectivityCheck(collector TelemetryCollector, timeout time.Duration) e
 		return err
 	}
 
-	fmt.Println("✓ Connected to Starlink dish (received live telemetry)")
-	fmt.Printf("  link:      %s\n", sample.LinkState)
-	fmt.Printf("  latency:   %.1f ms\n", sample.LatencyMs)
-	fmt.Printf("  drop rate: %.1f%%\n", sample.DropRateFraction*100)
+	fmt.Fprintln(stdout, "✓ Connected to Starlink dish (received live telemetry)")
+	fmt.Fprintf(stdout, "  link:      %s\n", sample.LinkState)
+	fmt.Fprintf(stdout, "  latency:   %.1f ms\n", sample.LatencyMs)
+	fmt.Fprintf(stdout, "  drop rate: %.1f%%\n", sample.DropRateFraction*100)
 	if sample.ObstructionFraction != nil {
-		fmt.Printf("  obstruction: %.2f%% of sky\n", *sample.ObstructionFraction*100)
+		fmt.Fprintf(stdout, "  obstruction: %.2f%% of sky\n", *sample.ObstructionFraction*100)
 	}
-	fmt.Printf("  hardware:  %s\n", sample.HardwareVersion)
-	fmt.Printf("  software:  %s\n", sample.SoftwareVersion)
+	fmt.Fprintf(stdout, "  hardware:  %s\n", sample.HardwareVersion)
+	fmt.Fprintf(stdout, "  software:  %s\n", sample.SoftwareVersion)
 	if sample.BoresightValid {
-		fmt.Printf("  boresight: az %.2f° el %.2f°\n", sample.BoresightAzimuthDeg, sample.BoresightElevationDeg)
+		fmt.Fprintf(stdout, "  boresight: az %.2f° el %.2f°\n", sample.BoresightAzimuthDeg, sample.BoresightElevationDeg)
 	} else {
-		fmt.Println("  boresight: not reported by this firmware")
+		fmt.Fprintln(stdout, "  boresight: not reported by this firmware")
 	}
-	fmt.Printf("  uptime:    %s\n", time.Duration(sample.UptimeSeconds)*time.Second)
+	fmt.Fprintf(stdout, "  uptime:    %s\n", time.Duration(sample.UptimeSeconds)*time.Second)
 	return nil
 }
 
 // runPingCheck sends a single echo from this machine and prints the result. It reports whether a reply came back.
-func runPingCheck(target string) bool {
+func runPingCheck(stdout, stderr io.Writer, target string) bool {
 	sample := NewPinger(target).PingOnce(context.Background())
 	switch {
 	case sample.Error != "":
-		fmt.Fprintf(os.Stderr, "✗ could not ping %s from this machine: %s\n", target, sample.Error)
+		fmt.Fprintf(stderr, "✗ could not ping %s from this machine: %s\n", target, sample.Error)
 		return false
 	case sample.Lost:
-		fmt.Fprintf(os.Stderr, "✗ no reply from %s within %s\n", target, PingTimeout)
+		fmt.Fprintf(stderr, "✗ no reply from %s within %s\n", target, PingTimeout)
 		return false
 	}
-	fmt.Printf("✓ Reached %s from this machine\n", target)
-	fmt.Printf("  ping:      %.1f ms\n", sample.RTTMs)
+	fmt.Fprintf(stdout, "✓ Reached %s from this machine\n", target)
+	fmt.Fprintf(stdout, "  ping:      %.1f ms\n", sample.RTTMs)
 	return true
 }

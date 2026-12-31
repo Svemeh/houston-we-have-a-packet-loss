@@ -26,20 +26,23 @@ type fastProbeResult struct {
 
 type FastProbe struct {
 	target    string
+	interval  time.Duration
 	probe     func(ctx context.Context, timeout time.Duration) PingSample
 	now       func() time.Time
 	sleep     func(ctx context.Context, wait time.Duration) bool
 	mutex     sync.Mutex
 	results   []*fastProbeResult
 	windowEnd time.Time
+	inFlight  sync.WaitGroup
 }
 
 func NewFastProbe(target string, probe func(ctx context.Context, timeout time.Duration) PingSample) *FastProbe {
-	return &FastProbe{target: target, probe: probe, now: time.Now, sleep: sleepContext}
+	return &FastProbe{target: target, interval: FastProbeInterval, probe: probe, now: time.Now, sleep: sleepContext}
 }
 
 func (fast *FastProbe) Run(ctx context.Context) {
-	ticker := time.NewTicker(FastProbeInterval)
+	defer fast.inFlight.Wait()
+	ticker := time.NewTicker(fast.interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -56,13 +59,13 @@ func (fast *FastProbe) send(ctx context.Context) {
 	fast.mutex.Lock()
 	fast.results = append(fast.results, result)
 	fast.mutex.Unlock()
-	go func() {
+	fast.inFlight.Go(func() {
 		sample := fast.probe(ctx, FastProbeTimeout)
 		fast.mutex.Lock()
 		result.done, result.lost, result.rtt = true, sample.Lost, sample.RTTMs
 		result.skipped = sample.Error == popWrongHop
 		fast.mutex.Unlock()
-	}()
+	})
 }
 
 func (fast *FastProbe) PingOnce(ctx context.Context) PingSample {
