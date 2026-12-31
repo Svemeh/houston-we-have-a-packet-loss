@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"iter"
 	"math"
 	"sync"
 	"time"
@@ -158,16 +159,13 @@ const fieldHistoryPowerIn = 1010
 // fields, packed or not.
 func readFloats(unknown []byte, field protowire.Number) []float32 {
 	var values []float32
-	for len(unknown) > 0 {
-		fieldNumber, wireType, tagLength := protowire.ConsumeTag(unknown)
-		if tagLength < 0 {
+	for f, err := range protoFields(unknown) {
+		switch {
+		case err != nil:
 			return nil
-		}
-		unknown = unknown[tagLength:]
-
-		if fieldNumber == field && wireType == protowire.BytesType {
-			packed, valueLength := protowire.ConsumeBytes(unknown)
-			if valueLength < 0 || len(packed)%4 != 0 {
+		case f.number == field && f.wireType == protowire.BytesType:
+			packed, _ := protowire.ConsumeBytes(f.value)
+			if len(packed)%4 != 0 {
 				return nil
 			}
 			for len(packed) > 0 {
@@ -175,63 +173,67 @@ func readFloats(unknown []byte, field protowire.Number) []float32 {
 				values = append(values, math.Float32frombits(bits))
 				packed = packed[4:]
 			}
-			unknown = unknown[valueLength:]
-			continue
-		}
-		if fieldNumber == field && wireType == protowire.Fixed32Type {
-			bits, valueLength := protowire.ConsumeFixed32(unknown)
-			if valueLength < 0 {
-				return nil
-			}
+		case f.number == field && f.wireType == protowire.Fixed32Type:
+			bits, _ := protowire.ConsumeFixed32(f.value)
 			values = append(values, math.Float32frombits(bits))
-			unknown = unknown[valueLength:]
-			continue
 		}
-
-		skipLength := protowire.ConsumeFieldValue(fieldNumber, wireType, unknown)
-		if skipLength < 0 {
-			return nil
-		}
-		unknown = unknown[skipLength:]
 	}
 	return values
+}
+
+// protoField is one field of a protobuf message: its value bytes are whole,
+// already checked against the wire type.
+type protoField struct {
+	number   protowire.Number
+	wireType protowire.Type
+	value    []byte
+}
+
+// protoFields walks a protobuf message one field at a time. On a malformed tag
+// or value it yields the error, with the field number when the tag was
+// readable, and stops.
+func protoFields(message []byte) iter.Seq2[protoField, error] {
+	return func(yield func(protoField, error) bool) {
+		for rest := message; len(rest) > 0; {
+			number, wireType, tagLength := protowire.ConsumeTag(rest)
+			if tagLength < 0 {
+				yield(protoField{}, protowire.ParseError(tagLength))
+				return
+			}
+			rest = rest[tagLength:]
+			valueLength := protowire.ConsumeFieldValue(number, wireType, rest)
+			if valueLength < 0 {
+				yield(protoField{number: number}, protowire.ParseError(valueLength))
+				return
+			}
+			if !yield(protoField{number, wireType, rest[:valueLength]}, nil) {
+				return
+			}
+			rest = rest[valueLength:]
+		}
+	}
 }
 
 // readBoresight pulls the two boresight angles out of a status message's
 // unknown fields. ok is false when the firmware didn't send them, which is the
 // expected case on older dishes.
 func readBoresight(dishStatus *device.DishGetStatusResponse) (azimuthDeg, elevationDeg float64, ok bool) {
-	unknown := dishStatus.ProtoReflect().GetUnknown()
 	foundAzimuth, foundElevation := false, false
-
-	for len(unknown) > 0 {
-		fieldNumber, wireType, tagLength := protowire.ConsumeTag(unknown)
-		if tagLength < 0 {
+	for f, err := range protoFields(dishStatus.ProtoReflect().GetUnknown()) {
+		if err != nil {
 			return 0, 0, false // malformed; don't trust anything we read
 		}
-		unknown = unknown[tagLength:]
-
 		// Both fields are proto floats, so 32-bit fixed on the wire.
-		if wireType == protowire.Fixed32Type {
-			bits, valueLength := protowire.ConsumeFixed32(unknown)
-			if valueLength < 0 {
-				return 0, 0, false
-			}
-			switch fieldNumber {
-			case fieldBoresightAzimuthDeg:
-				azimuthDeg, foundAzimuth = float64(math.Float32frombits(bits)), true
-			case fieldBoresightElevationDeg:
-				elevationDeg, foundElevation = float64(math.Float32frombits(bits)), true
-			}
-			unknown = unknown[valueLength:]
+		if f.wireType != protowire.Fixed32Type {
 			continue
 		}
-
-		skipLength := protowire.ConsumeFieldValue(fieldNumber, wireType, unknown)
-		if skipLength < 0 {
-			return 0, 0, false
+		bits, _ := protowire.ConsumeFixed32(f.value)
+		switch f.number {
+		case fieldBoresightAzimuthDeg:
+			azimuthDeg, foundAzimuth = float64(math.Float32frombits(bits)), true
+		case fieldBoresightElevationDeg:
+			elevationDeg, foundElevation = float64(math.Float32frombits(bits)), true
 		}
-		unknown = unknown[skipLength:]
 	}
 	return azimuthDeg, elevationDeg, foundAzimuth && foundElevation
 }

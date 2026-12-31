@@ -178,7 +178,8 @@ type trackedSatellite struct {
 // SkyTracker holds the current element set, propagates it on a tick, and fans
 // each snapshot out to connected browsers.
 type SkyTracker struct {
-	httpClient *http.Client
+	httpClient   *http.Client
+	tickInterval time.Duration
 
 	mutex             sync.RWMutex
 	observer          Observer
@@ -186,7 +187,7 @@ type SkyTracker struct {
 	elements          []trackedSatellite
 	catalogCount      int
 	elementsFetchedAt time.Time
-	subscribers       map[chan SkySnapshot]struct{}
+	hub               *Hub[SkySnapshot] // no retention: the next tick is at most SkyTickInterval away
 
 	// Boresight as last reported by the dish. Written by pollLoop, read on
 	// every tick. haveBoresight stays false until the first successful poll,
@@ -203,7 +204,8 @@ func NewSkyTracker(observer Observer, locationSource string) *SkyTracker {
 		observer:       observer,
 		locationSource: locationSource,
 		httpClient:     &http.Client{Timeout: TLEFetchTimeout},
-		subscribers:    make(map[chan SkySnapshot]struct{}),
+		tickInterval:   SkyTickInterval,
+		hub:            newSkyHub(),
 		// Until the dish reports in, aim straight up and say so.
 		coneElevationDeg: 90,
 	}
@@ -231,10 +233,16 @@ func (tracker *SkyTracker) SetServiceFloor(floorDeg float64) {
 func (tracker *SkyTracker) ServiceFloor() float64 {
 	tracker.mutex.RLock()
 	defer tracker.mutex.RUnlock()
+	floorDeg, _ := tracker.serviceFloorLocked()
+	return floorDeg
+}
+
+// serviceFloorLocked is ServiceFloor for a caller that holds the mutex.
+func (tracker *SkyTracker) serviceFloorLocked() (floorDeg float64, measured bool) {
 	if tracker.measuredFloorDeg > 0 {
-		return tracker.measuredFloorDeg
+		return tracker.measuredFloorDeg, true
 	}
-	return ServiceFloorElevationDeg
+	return ServiceFloorElevationDeg, false
 }
 
 // Location returns the current position and where it came from; source is ""
@@ -279,9 +287,11 @@ func angularSeparation(azimuthA, elevationA, azimuthB, elevationB float64) float
 
 // Run drives both the element refresh and the propagation tick until ctx ends.
 func (tracker *SkyTracker) Run(ctx context.Context) {
-	go tracker.refreshLoop(ctx)
+	var refresh sync.WaitGroup
+	refresh.Go(func() { tracker.refreshLoop(ctx) })
+	defer refresh.Wait()
 
-	ticker := time.NewTicker(SkyTickInterval)
+	ticker := time.NewTicker(tracker.tickInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -548,18 +558,11 @@ func tleExponent(value float64) (string, error) {
 	if exponent > 9 {
 		return "", fmt.Errorf("%g too large for a TLE field", value)
 	}
-	if exponent < -9 {
-		return " 00000+0", nil
-	}
 	return fmt.Sprintf("%s%05d%+d", sign, mantissa, exponent), nil
 }
 
 func normaliseDegrees(value float64) float64 {
-	value = math.Mod(value, 360)
-	if value < 0 {
-		value += 360
-	}
-	return value
+	return math.Mod(math.Mod(value, 360)+360, 360)
 }
 
 func tleChecksum(line string) string {
@@ -597,10 +600,7 @@ func (tracker *SkyTracker) Snapshot(now time.Time) SkySnapshot {
 	coneAzimuthDeg := tracker.coneAzimuthDeg
 	coneElevationDeg := tracker.coneElevationDeg
 	haveBoresight := tracker.haveBoresight
-	floorDeg, floorMeasured := ServiceFloorElevationDeg, tracker.measuredFloorDeg > 0
-	if floorMeasured {
-		floorDeg = tracker.measuredFloorDeg
-	}
+	floorDeg, floorMeasured := tracker.serviceFloorLocked()
 	observer := tracker.observer
 	locationSet := tracker.locationSource != ""
 	tracker.mutex.RUnlock()
@@ -736,43 +736,18 @@ func roundTo(value float64, decimals int) float64 {
 	return math.Round(value*scale) / scale
 }
 
-func (tracker *SkyTracker) hasSubscribers() bool {
-	tracker.mutex.RLock()
-	defer tracker.mutex.RUnlock()
-	return len(tracker.subscribers) > 0
+func newSkyHub() *Hub[SkySnapshot] {
+	hub := NewHub[SkySnapshot](0)
+	hub.queueDepth = skySubscriberQueueDepth
+	return hub
 }
 
-func (tracker *SkyTracker) broadcast(snapshot SkySnapshot) {
-	tracker.mutex.RLock()
-	currentSubscribers := make([]chan SkySnapshot, 0, len(tracker.subscribers))
-	for subscriber := range tracker.subscribers {
-		currentSubscribers = append(currentSubscribers, subscriber)
-	}
-	tracker.mutex.RUnlock()
+func (tracker *SkyTracker) hasSubscribers() bool { return tracker.hub.hasSubscribers() }
 
-	for _, subscriber := range currentSubscribers {
-		select {
-		case subscriber <- snapshot:
-		default: // a browser that can't keep up misses this tick, not the next
-		}
-	}
-}
+func (tracker *SkyTracker) broadcast(snapshot SkySnapshot) { tracker.hub.PublishSample(snapshot) }
 
-// Subscribe hands back a snapshot stream and the function to detach. There is
-// no backfill: the next tick is at most SkyTickInterval away.
+// Subscribe hands back a snapshot stream and the function to detach.
 func (tracker *SkyTracker) Subscribe() (stream <-chan SkySnapshot, unsubscribe func()) {
-	tracker.mutex.Lock()
-	defer tracker.mutex.Unlock()
-
-	subscriber := make(chan SkySnapshot, skySubscriberQueueDepth)
-	tracker.subscribers[subscriber] = struct{}{}
-
-	return subscriber, func() {
-		tracker.mutex.Lock()
-		if _, stillSubscribed := tracker.subscribers[subscriber]; stillSubscribed {
-			delete(tracker.subscribers, subscriber)
-			close(subscriber)
-		}
-		tracker.mutex.Unlock()
-	}
+	stream, _, unsubscribe = tracker.hub.Subscribe()
+	return stream, unsubscribe
 }

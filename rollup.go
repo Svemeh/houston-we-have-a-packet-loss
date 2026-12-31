@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"iter"
 	"log"
 	"math"
 	"sort"
@@ -71,10 +72,7 @@ type HopHourStats struct {
 // nothing: the samples are already on disk, and any hour missed while the app
 // was down is picked up on the next tick. Hours already summarised are skipped,
 // which is why it ticks faster than once an hour — a restart shouldn't wait.
-func rollupLoop(ctx context.Context, hopsLogPath, dishLogPath, handoverLogPath string, rollupLogFile *LogFile[HopRollup], rollupLogPath string) {
-	ticker := time.NewTicker(RollupInterval)
-	defer ticker.Stop()
-
+func rollupLoop(ctx context.Context, interval time.Duration, hopsLogPath, dishLogPath, handoverLogPath string, rollupLogFile *LogFile[HopRollup], rollupLogPath string) {
 	summarised := make(map[int64]struct{})
 	if prior, err := LoadSamplesSince[HopRollup](rollupLogPath, time.Time{}); err != nil {
 		log.Printf("warning: could not load prior rollups: %v", err)
@@ -137,20 +135,28 @@ func rollupLoop(ctx context.Context, hopsLogPath, dishLogPath, handoverLogPath s
 		}
 	}
 
-	rollupOnce()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			rollupOnce()
+	runEvery(ctx, interval, rollupOnce)
+}
+
+// inHour yields the samples inside [hourStart, hourStart+1h). It skips earlier
+// ones and stops at the first later one, since logs are chronological.
+func inHour[T Timestamped](samples []T, hourStart time.Time) iter.Seq[T] {
+	hourEnd := hourStart.Add(time.Hour)
+	return func(yield func(T) bool) {
+		for _, sample := range samples {
+			at := sample.SampleTime()
+			if at.Before(hourStart) {
+				continue
+			}
+			if !at.Before(hourEnd) || !yield(sample) {
+				return
+			}
 		}
 	}
 }
 
 // summariseHour folds every sample inside one hour into a rollup.
 func summariseHour(samples []HopSample, dishSamples []TelemetrySample, hourStart time.Time) HopRollup {
-	hourEnd := hourStart.Add(time.Hour)
 	rollup := HopRollup{
 		HourStart:    hourStart,
 		Hops:         make(map[string]HopHourStats),
@@ -167,13 +173,7 @@ func summariseHour(samples []HopSample, dishSamples []TelemetrySample, hourStart
 	sent := make(map[string]int)
 	lost := make(map[string]int)
 
-	for _, sample := range samples {
-		if sample.Timestamp.Before(hourStart) {
-			continue
-		}
-		if !sample.Timestamp.Before(hourEnd) {
-			break // samples are chronological
-		}
+	for sample := range inHour(samples, hourStart) {
 		rollup.Samples++
 
 		slot := sample.Timestamp.Second() % HandoverSlotSeconds
@@ -202,13 +202,7 @@ func summariseHour(samples []HopSample, dishSamples []TelemetrySample, hourStart
 		}
 	}
 
-	for _, dishSample := range dishSamples {
-		if dishSample.Timestamp.Before(hourStart) {
-			continue
-		}
-		if !dishSample.Timestamp.Before(hourEnd) {
-			break
-		}
+	for dishSample := range inHour(dishSamples, hourStart) {
 		if dishSample.PollError != "" {
 			continue
 		}
@@ -239,15 +233,8 @@ func summariseHour(samples []HopSample, dishSamples []TelemetrySample, hourStart
 
 // addHandoverBursts folds the hour's handover bursts into the rollup.
 func addHandoverBursts(rollup *HopRollup, handovers []HandoverSample, hourStart time.Time) {
-	hourEnd := hourStart.Add(time.Hour)
 	var lossDurations []float64
-	for _, burst := range handovers {
-		if burst.Boundary.Before(hourStart) {
-			continue
-		}
-		if !burst.Boundary.Before(hourEnd) {
-			break
-		}
+	for burst := range inHour(handovers, hourStart) {
 		if burst.Errors > 0 {
 			rollup.HandoverBurstsSendError++
 			continue

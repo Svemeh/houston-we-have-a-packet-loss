@@ -9,6 +9,8 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -52,14 +54,11 @@ func serveDashboard(ctx context.Context, listenAddress string, sources dashboard
 		return err
 	}
 
+	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
 	router := http.NewServeMux()
 	router.Handle(RouteIndex, http.FileServer(http.FS(staticRoot)))
-	router.HandleFunc(RouteSky, func(response http.ResponseWriter, request *http.Request) {
-		http.ServeFileFS(response, request, staticRoot, "sky.html")
-	})
-	router.HandleFunc(RouteDiagnostics, func(response http.ResponseWriter, request *http.Request) {
-		http.ServeFileFS(response, request, staticRoot, "diagnostics.html")
-	})
+	router.HandleFunc(RouteSky, newPageHandler(staticRoot, "sky.html"))
+	router.HandleFunc(RouteDiagnostics, newPageHandler(staticRoot, "diagnostics.html"))
 
 	router.HandleFunc(RouteEvents, newSampleStreamHandler(sources.telemetryHub))
 	router.HandleFunc(RouteLog, newRawLogHandler(sources.telemetryLogPath))
@@ -93,24 +92,63 @@ func serveDashboard(ctx context.Context, listenAddress string, sources dashboard
 	router.HandleFunc(RouteObstructionMap, newObstructionMapHandler(sources.obstruction, sources.dishMap, sources.dishTimeout))
 	router.HandleFunc(RouteConstellation, newConstellationHandler(sources.tracker))
 
-	server := &http.Server{Addr: listenAddress, Handler: router}
+	server := &http.Server{
+		Addr:        listenAddress,
+		Handler:     router,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
 
-	go func() {
-		<-ctx.Done()
+	shutdownDone := make(chan struct{})
+	stopShutdown := context.AfterFunc(ctx, func() {
+		defer close(shutdownDone)
 		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownGracePeriod)
 		defer cancelShutdown()
 		_ = server.Shutdown(shutdownCtx)
-	}()
+	})
 
 	displayAddress := listenAddress
 	if strings.HasPrefix(displayAddress, ":") {
 		displayAddress = "localhost" + displayAddress
 	}
 	log.Printf("%s %s — dashboard live at http://%s (Ctrl+C to stop)", AppName, version, displayAddress)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	err = server.ListenAndServe()
+	if !stopShutdown() {
+		<-shutdownDone
+	}
+	if err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	return nil
+}
+
+// newPageHandler serves one embedded page at a route of its own.
+func newPageHandler(staticRoot fs.FS, name string) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		http.ServeFileFS(response, request, staticRoot, name)
+	}
+}
+
+// writeJSON sends payload as an uncached JSON response.
+func writeJSON(response http.ResponseWriter, payload any) {
+	response.Header().Set("Content-Type", "application/json")
+	response.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(response).Encode(payload)
+}
+
+// requestedWindow reads a request's range= parameter, clamped to maxRange. A
+// zero oldestWanted means "read everything". On a bad range it has already
+// answered 400 and ok is false.
+func requestedWindow(response http.ResponseWriter, request *http.Request, maxRange time.Duration) (requestedRange string, oldestWanted time.Time, ok bool) {
+	requestedRange = strings.TrimSpace(request.URL.Query().Get("range"))
+	if requestedRange == "" || requestedRange == RangeAll {
+		return requestedRange, time.Time{}, true
+	}
+	requestedSpan, err := parseRange(requestedRange)
+	if err != nil || requestedSpan <= 0 {
+		http.Error(response, "range must be a duration like 15m or 30d, or "+RangeAll, http.StatusBadRequest)
+		return "", time.Time{}, false
+	}
+	return requestedRange, time.Now().Add(-min(requestedSpan, maxRange)), true
 }
 
 // newSampleStreamHandler serves RouteEvents: one Server-Sent Events stream per
@@ -196,20 +234,9 @@ type downsampler[S Timestamped, P any] func(samples []S, windowStart, windowEnd 
 // that log's own downsampler.
 func newHistoryHandler[S Timestamped, P any](source SampleSource[S], downsample downsampler[S, P], maxRange time.Duration, maxPoints int) http.HandlerFunc {
 	return func(response http.ResponseWriter, request *http.Request) {
-		requestedRange := strings.TrimSpace(request.URL.Query().Get("range"))
-
-		// A zero oldestWanted means "read everything".
-		var oldestWanted time.Time
-		if requestedRange != "" && requestedRange != RangeAll {
-			requestedSpan, err := parseRange(requestedRange)
-			if err != nil || requestedSpan <= 0 {
-				http.Error(response, "range must be a duration like 15m or 30d, or "+RangeAll, http.StatusBadRequest)
-				return
-			}
-			if requestedSpan > maxRange {
-				requestedSpan = maxRange
-			}
-			oldestWanted = time.Now().Add(-requestedSpan)
+		requestedRange, oldestWanted, ok := requestedWindow(response, request, maxRange)
+		if !ok {
+			return
 		}
 
 		samples, err := source.Samples(request.Context(), SampleQuery{Since: oldestWanted})
@@ -230,9 +257,7 @@ func newHistoryHandler[S Timestamped, P any](source SampleSource[S], downsample 
 
 		points, bucketWidth := downsample(samples, windowStart, now, maxPoints)
 
-		response.Header().Set("Content-Type", "application/json")
-		response.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(response).Encode(historyResponse[P]{
+		writeJSON(response, historyResponse[P]{
 			RequestedRange: requestedRange,
 			WindowStart:    windowStart,
 			BucketWidthMs:  bucketWidth.Milliseconds(),
@@ -243,37 +268,10 @@ func newHistoryHandler[S Timestamped, P any](source SampleSource[S], downsample 
 	}
 }
 
+// newSkyStreamHandler serves RouteSkyEvents. The sky hub keeps no history, so
+// there is never a backfill.
 func newSkyStreamHandler(tracker *SkyTracker) http.HandlerFunc {
-	return func(response http.ResponseWriter, request *http.Request) {
-		flusher, canFlush := response.(http.Flusher)
-		if !canFlush {
-			http.Error(response, "streaming unsupported", http.StatusInternalServerError)
-			return
-		}
-		response.Header().Set("Content-Type", "text/event-stream")
-		response.Header().Set("Cache-Control", "no-cache")
-		response.Header().Set("Connection", "keep-alive")
-
-		snapshotStream, unsubscribe := tracker.Subscribe()
-		defer unsubscribe()
-
-		for {
-			select {
-			case <-request.Context().Done():
-				return
-			case snapshot, streamOpen := <-snapshotStream:
-				if !streamOpen {
-					return
-				}
-				payload, err := json.Marshal(snapshot)
-				if err != nil {
-					continue
-				}
-				fmt.Fprintf(response, "data: %s\n\n", payload)
-				flusher.Flush()
-			}
-		}
-	}
+	return newSampleStreamHandler(tracker.hub)
 }
 
 // parseRange is time.ParseDuration plus a day suffix, which it has no unit for
@@ -314,21 +312,11 @@ type incidentResponse struct {
 // list leans heavily towards latency, which is the most common kind by far.
 func newIncidentHandler(hops SampleSource[HopSample], outages SampleSource[DishOutage]) http.HandlerFunc {
 	return func(response http.ResponseWriter, request *http.Request) {
-		requestedRange := strings.TrimSpace(request.URL.Query().Get("range"))
-		wantedKind := strings.TrimSpace(request.URL.Query().Get("kind"))
-
-		var oldestWanted time.Time
-		if requestedRange != "" && requestedRange != RangeAll {
-			requestedSpan, err := parseRange(requestedRange)
-			if err != nil || requestedSpan <= 0 {
-				http.Error(response, "range must be a duration like 15m or 30d, or "+RangeAll, http.StatusBadRequest)
-				return
-			}
-			if requestedSpan > MaxHistoryRange {
-				requestedSpan = MaxHistoryRange
-			}
-			oldestWanted = time.Now().Add(-requestedSpan)
+		requestedRange, oldestWanted, ok := requestedWindow(response, request, MaxHistoryRange)
+		if !ok {
+			return
 		}
+		wantedKind := strings.TrimSpace(request.URL.Query().Get("kind"))
 
 		query := SampleQuery{Since: oldestWanted}
 		hopSamples, err := hops.Samples(request.Context(), query)
@@ -362,9 +350,7 @@ func newIncidentHandler(hops SampleSource[HopSample], outages SampleSource[DishO
 			windowStart = hopSamples[0].Timestamp
 		}
 
-		response.Header().Set("Content-Type", "application/json")
-		response.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(response).Encode(incidentResponse{
+		writeJSON(response, incidentResponse{
 			RequestedRange: requestedRange,
 			WindowStart:    windowStart,
 			Count:          len(incidents),
@@ -398,9 +384,7 @@ func newLocationHandler(tracker *SkyTracker, settingsPath string) http.HandlerFu
 		if source != "" {
 			payload.LatitudeDeg, payload.LongitudeDeg = observer.LatitudeDeg, observer.LongitudeDeg
 		}
-		response.Header().Set("Content-Type", "application/json")
-		response.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(response).Encode(payload)
+		writeJSON(response, payload)
 	}
 
 	return func(response http.ResponseWriter, request *http.Request) {
@@ -475,9 +459,7 @@ func newServingHandler(serving *ServingTracker) http.HandlerFunc {
 				payload.Previous = &previous
 			}
 		}
-		response.Header().Set("Content-Type", "application/json")
-		response.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(response).Encode(payload)
+		writeJSON(response, payload)
 	}
 }
 
@@ -498,9 +480,7 @@ func newObstructionMapHandler(obstruction *ObstructionMapper, dish ObstructionMa
 				payload = DishMapView(dishMap)
 			}
 		}
-		response.Header().Set("Content-Type", "application/json")
-		response.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(response).Encode(payload)
+		writeJSON(response, payload)
 	}
 }
 
