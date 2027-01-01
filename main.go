@@ -42,6 +42,8 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 	servingLogPath := flags.String("serving-log", DefaultServingLogPath, "serving satellite log file (JSONL)")
 	obstructionMapPath := flags.String("obstruction-map", DefaultObstructionMapPath, "Houston's own obstruction map, built while -track-satellite runs (JSON)")
 	gameLogPath := flags.String("game-log", DefaultGameLogPath, "game session log file (JSONL)")
+	gamePingLogPath := flags.String("game-ping-log", DefaultGamePingLogPath, "log file for the pings sent while a game runs (JSONL)")
+	gameMomentLogPath := flags.String("game-mark-log", DefaultGameMomentLogPath, "log file for everything measured around each disconnect or lag mark (JSONL)")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -130,6 +132,20 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer gameLogFile.Close()
+
+	gamePingLogFile, err := OpenLogFile[GamePingSecond](*gamePingLogPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "✗ opening game ping log file %q: %v\n", *gamePingLogPath, err)
+		return 1
+	}
+	defer gamePingLogFile.Close()
+
+	gameMomentLogFile, err := OpenLogFile[GameMoment](*gameMomentLogPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "✗ opening game mark log file %q: %v\n", *gameMomentLogPath, err)
+		return 1
+	}
+	defer gameMomentLogFile.Close()
 
 	hubCapacity := int(BackfillWindow / DefaultPollInterval)
 	hub := NewHub[TelemetrySample](hubCapacity)
@@ -234,9 +250,29 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		log.Printf("warning: could not load prior game sessions: %v", err)
 	}
-	gameTracker := NewGameTracker(newGameDetector(settings.Games), NewLogFileSource[HopSample](*hopsLogPath), gameLogFile, priorGames)
+	gameTracker := NewGameTracker(newGameDetector(settings.Games), gameLogs{
+		sessions:  gameLogFile,
+		moments:   gameMomentLogFile,
+		pings:     NewLogFileSource[GamePingSecond](*gamePingLogPath),
+		hops:      NewLogFileSource[HopSample](*hopsLogPath),
+		handovers: NewLogFileSource[HandoverSample](*handoverLogPath),
+	}, priorGames)
 	workers.Go(func() { gameTracker.Run(ctx) })
-	workers.Go(func() { runDisconnectHotkey(ctx, gameTracker) })
+	workers.Go(func() { runGameHotkeys(ctx, gameTracker) })
+	if !*noHops {
+		gamePinger := &GamePinger{
+			playing: gameTracker.playing.Load,
+			ping:    NewPinger(HopEndTarget).PingWithin,
+			emit: func(pings []gamePing) {
+				gameTracker.addPings(pings)
+				if err := gamePingLogFile.Append(newGamePingSecond(pings)); err != nil {
+					log.Printf("game ping log write failed: %v", err)
+				}
+			},
+		}
+		workers.Go(func() { gamePinger.Run(ctx) })
+		workers.Go(func() { gameTracker.watchLocal(ctx, hopsHub) })
+	}
 
 	serveErr := serveDashboard(ctx, *webListenAddress, dashboardSources{
 		telemetryHub:     hub,

@@ -155,10 +155,11 @@ var (
 )
 
 const (
-	hotkeyID      = 1
-	messageHotkey = 0x0312 // WM_HOTKEY
-	removeMessage = 1      // PM_REMOVE
-	anyMessage    = 0x04FF // QS_ALLINPUT
+	hotkeyModifiers = 0x0002 | 0x0004 | 0x4000 // MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT
+	hotkeyWait      = 250 * time.Millisecond   // how long shutdown may wait for the hotkey loop
+	messageHotkey   = 0x0312                   // WM_HOTKEY
+	removeMessage   = 1                        // PM_REMOVE
+	anyMessage      = 0x04FF                   // QS_ALLINPUT
 )
 
 // windowsMessage is the Win32 MSG struct.
@@ -172,45 +173,54 @@ type windowsMessage struct {
 	private uint32
 }
 
-// runDisconnectHotkey marks a disconnect whenever the hotkey is pressed, in any window.
-// A high beep means it was saved, a low one that no game is running. Windows delivers hotkeys to the thread that
+// runGameHotkeys marks a disconnect or lag whenever one of GameHotkeys is pressed, in any window.
+// High beeps mean it was saved, a low one that no game is running. Windows delivers hotkeys to the thread that
 // registered them, hence the locked thread.
-func runDisconnectHotkey(ctx context.Context, tracker *GameTracker) {
+func runGameHotkeys(ctx context.Context, tracker *GameTracker) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	if ok, _, err := registerHotKey.Call(0, hotkeyID, DisconnectHotkeyModifiers, DisconnectHotkeyCode); ok == 0 {
-		log.Printf("games: could not register %s, use the dashboard button: %v", DisconnectHotkeyName, err)
-		return
+	registered := false
+	for id, hotkey := range GameHotkeys {
+		if ok, _, err := registerHotKey.Call(0, uintptr(id), hotkeyModifiers, hotkey.Code); ok == 0 {
+			log.Printf("games: could not register %s, use the dashboard button: %v", hotkey.Name, err)
+			continue
+		}
+		defer unregisterHotKey.Call(0, uintptr(id))
+		tracker.setHotkey(hotkey)
+		registered = true
 	}
-	defer unregisterHotKey.Call(0, hotkeyID)
-	tracker.setHotkey(DisconnectHotkeyName)
 
-	for ctx.Err() == nil {
-		waitForMessage.Call(0, 0, 0, uintptr(DisconnectHotkeyWait.Milliseconds()), anyMessage)
+	for registered && ctx.Err() == nil {
+		waitForMessage.Call(0, 0, 0, uintptr(hotkeyWait.Milliseconds()), anyMessage)
 		var message windowsMessage
 		for {
 			found, _, _ := peekMessage.Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0, removeMessage)
 			if found == 0 {
 				break
 			}
-			if message.message != messageHotkey {
-				continue
+			if message.message == messageHotkey && message.wParam < uintptr(len(GameHotkeys)) {
+				pressGameHotkey(tracker, GameHotkeys[message.wParam])
 			}
-			if err := tracker.MarkDisconnect(); err != nil {
-				log.Printf("games: %s pressed, but %v", DisconnectHotkeyName, err)
-				playBeep(300, 400*time.Millisecond)
-				continue
-			}
-			playBeep(1000, 150*time.Millisecond)
 		}
 	}
 }
 
-func (tracker *GameTracker) setHotkey(name string) {
+func pressGameHotkey(tracker *GameTracker, hotkey GameHotkey) {
+	if err := tracker.Mark(hotkey.Kind); err != nil {
+		log.Printf("games: %s pressed, but %v", hotkey.Name, err)
+		playBeep(300, 400*time.Millisecond)
+		return
+	}
+	for range hotkey.Beeps {
+		playBeep(1000, 100*time.Millisecond)
+	}
+}
+
+func (tracker *GameTracker) setHotkey(hotkey GameHotkey) {
 	tracker.mutex.Lock()
 	defer tracker.mutex.Unlock()
-	tracker.hotkey = name
+	tracker.hotkeys[hotkey.Kind] = hotkey.Name
 }
 
 func playBeep(frequencyHz uint32, length time.Duration) {

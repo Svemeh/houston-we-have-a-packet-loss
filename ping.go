@@ -16,6 +16,7 @@ type PingSample struct {
 	Error     string    `json:"error,omitempty"`
 	Sent      int       `json:"sent,omitempty"`
 	Dropped   int       `json:"dropped,omitempty"`
+	PeakMs    float64   `json:"peak_ms,omitempty"` // slowest of several probes
 	PoPUp     *bool     `json:"pop_answered,omitempty"`
 }
 

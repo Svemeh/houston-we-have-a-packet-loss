@@ -1523,6 +1523,14 @@ header {
   padding-bottom: 12px;
 }
 
+.scope.is-games .scope-head {
+  gap: 16px;
+}
+
+.games-status {
+  text-align: right;
+}
+
 .games-status.is-playing {
   color: var(--nominal);
 }
@@ -1537,7 +1545,7 @@ header {
 .games-mark {
   appearance: none;
   background: var(--control);
-  border: 1px solid var(--alarm);
+  border: 1px solid var(--mark);
   border-radius: 4px;
   cursor: pointer;
   font-family: var(--mono);
@@ -1546,8 +1554,16 @@ header {
   padding: 7px 14px;
 }
 
+.games-mark.is-disconnect {
+  --mark: var(--alarm);
+}
+
+.games-mark.is-lag {
+  --mark: var(--amber);
+}
+
 .games-mark:hover:enabled {
-  background: color-mix(in srgb, var(--alarm) 30%, var(--control));
+  background: color-mix(in srgb, var(--mark) 30%, var(--control));
 }
 
 .games-mark:focus-visible {
@@ -1561,9 +1577,13 @@ header {
   cursor: default;
 }
 
+.games-scroll {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
 .games-table {
   width: 100%;
-  margin-top: 12px;
   border-collapse: collapse;
   font-size: 12px;
   color: var(--text);
@@ -1582,6 +1602,7 @@ header {
   border-top: 1px solid var(--grid);
   font-family: var(--mono);
   text-align: right;
+  vertical-align: top;
   white-space: nowrap;
 }
 
@@ -1602,8 +1623,36 @@ header {
 
 .games-rate {
   display: inline-block;
-  min-width: 58px;
+  min-width: 54px;
   color: var(--label-dim);
+}
+
+.games-none {
+  color: var(--label-dim);
+}
+
+.games-effect {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.games-effect .is-disconnect,
+.games-kind.is-disconnect {
+  color: var(--alarm);
+}
+
+.games-effect .is-lag,
+.games-kind.is-lag {
+  color: var(--amber);
+}
+
+.games-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
 }
 
 @media (max-width: 600px) {
@@ -1615,16 +1664,21 @@ header {
     display: block;
     min-width: 0;
   }
+  .games-effect {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0;
+  }
 }
 
 .games-recent {
-  max-height: 112px;
-  margin-top: 10px;
+  max-height: 148px;
+  margin-top: 6px;
   border-top: 1px solid var(--grid);
   overflow-y: auto;
 }
 
-.games-disconnect {
+.games-line {
   display: flex;
   gap: 12px;
   padding: 6px 0 0;
@@ -1636,6 +1690,12 @@ header {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--label-dim);
+}
+
+.games-kind {
+  flex: none;
+  min-width: 72px;
+  color: var(--label);
 }
 
 .games-text {

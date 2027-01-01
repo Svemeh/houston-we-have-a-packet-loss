@@ -13,25 +13,42 @@ import (
 	"time"
 )
 
-// gmRig is a GameTracker on a fake clock, with the running game and the hop log set by the test.
+// gmRig is a GameTracker on a fake clock, with the running game and the logs it copies from set by the test.
 type gmRig struct {
 	*GameTracker
-	clock   time.Time
-	game    string
-	err     error
-	hops    *svSource[HopSample]
-	logPath string
+	clock      time.Time
+	game       string
+	err        error
+	pingLog    *svSource[GamePingSecond]
+	hops       *svSource[HopSample]
+	handovers  *svSource[HandoverSample]
+	logPath    string
+	momentPath string
 }
 
 func gmNewRig(t *testing.T, records ...GameSession) *gmRig {
 	t.Helper()
-	rig := &gmRig{clock: svT0, hops: &svSource[HopSample]{}, logPath: filepath.Join(t.TempDir(), "games.jsonl")}
-	logFile, err := OpenLogFile[GameSession](rig.logPath)
+	dir := t.TempDir()
+	rig := &gmRig{
+		clock:      svT0,
+		pingLog:    &svSource[GamePingSecond]{},
+		hops:       &svSource[HopSample]{},
+		handovers:  &svSource[HandoverSample]{},
+		logPath:    filepath.Join(dir, "games.jsonl"),
+		momentPath: filepath.Join(dir, "marks.jsonl"),
+	}
+	sessions, err := OpenLogFile[GameSession](rig.logPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { logFile.Close() })
-	rig.GameTracker = NewGameTracker(func() (string, error) { return rig.game, rig.err }, rig.hops, logFile, records)
+	t.Cleanup(func() { sessions.Close() })
+	moments, err := OpenLogFile[GameMoment](rig.momentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { moments.Close() })
+	logs := gameLogs{sessions: sessions, moments: moments, pings: rig.pingLog, hops: rig.hops, handovers: rig.handovers}
+	rig.GameTracker = NewGameTracker(func() (string, error) { return rig.game, rig.err }, logs, records)
 	rig.now = func() time.Time { return rig.clock }
 	return rig
 }
@@ -56,45 +73,13 @@ func (rig *gmRig) saved(t *testing.T) []GameSession {
 	return latestGameRecords(records)
 }
 
-// gmHops is one good round a second from svT0, with some seconds replaced.
-func gmHops(seconds int, replaced map[int]HopSample) []HopSample {
-	samples := make([]HopSample, seconds)
-	for second := range samples {
-		samples[second] = svHop(svT0.Add(time.Duration(second)*time.Second), 40)
-		if sample, ok := replaced[second]; ok {
-			sample.Timestamp = samples[second].Timestamp
-			samples[second] = sample
-		}
+func (rig *gmRig) moments(t *testing.T) []GameMoment {
+	t.Helper()
+	moments, err := LoadSamplesSince[GameMoment](rig.momentPath, time.Time{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return samples
-}
-
-func TestGameSessionCountsOnlyItsOwnTimeAndConnection(t *testing.T) {
-	lostEverywhere := svHop(svT0, 40, HopEndTarget, HopControlTarget)
-	rig := gmNewRig(t)
-	rig.hops.samples = gmHops(200, map[int]HopSample{
-		5:   lostEverywhere,                // before the game
-		30:  lostEverywhere,                // one drop of two seconds
-		31:  lostEverywhere,                //
-		60:  svHop(svT0, 40, HopEndTarget), // Cloudflare's path only
-		80:  svHop(svT0, 300),              // spike
-		100: svHop(svT0, 250),              // spike
-		190: lostEverywhere,                // after the game
-	})
-
-	rig.play("", 15*time.Second)
-	rig.clock = svT0.Add(20 * time.Second)
-	rig.play("Monster Hunter Wilds", 100*time.Second)
-	rig.clock = rig.clock.Add(GameDetectInterval)
-	rig.play("", 0)
-
-	want := []GameSession{{
-		Game: "Monster Hunter Wilds", Start: svT0.Add(20 * time.Second), End: svT0.Add(120 * time.Second),
-		MeasuredS: 101, ConnectionDrops: 1, LagSpikes: 2,
-	}}
-	if got := rig.saved(t); !reflect.DeepEqual(got, want) {
-		t.Errorf("saved %+v\nwant  %+v", got, want)
-	}
+	return moments
 }
 
 func TestGameSessionsSplit(t *testing.T) {
@@ -156,63 +141,179 @@ func TestGameSessionSurvivesACrash(t *testing.T) {
 	}
 }
 
-func TestMarkAndUndoDisconnect(t *testing.T) {
+func TestMarksFindTheWorstSpikeBefore(t *testing.T) {
+	quiet := svT0.Truncate(15 * time.Second).Add(5 * time.Second) // away from handovers
 	rig := gmNewRig(t)
-	if err := rig.MarkDisconnect(); !errors.Is(err, errNoGame) {
-		t.Errorf("mark without a game: %v", err)
-	}
-	if err := rig.UndoDisconnect(); !errors.Is(err, errNoGame) {
-		t.Errorf("undo without a game: %v", err)
-	}
+	rig.clock = quiet
+	rig.play("A", 4*time.Minute)
+	pings := gmPings(quiet, 4*time.Minute, 40)
+	gmSlow(pings, quiet.Add(20*time.Second), 300*time.Millisecond, 120)  // double
+	gmSlow(pings, quiet.Add(130*time.Second), 300*time.Millisecond, 260) // big, before the disconnect
+	gmSlow(pings, quiet.Add(160*time.Second), 300*time.Millisecond, 210) // smaller, also before it
+	gmLose(pings, quiet.Add(200*time.Second), 2*time.Second)             // dropout, before the lag
+	rig.addPings(pings)
 
-	rig.play("A", 2*time.Minute)
-	if err := rig.UndoDisconnect(); !errors.Is(err, errNoDisconnect) {
-		t.Errorf("undo with none marked: %v", err)
-	}
-	rig.hops.samples = []HopSample{
-		svHop(rig.clock.Add(-20*time.Second), 40),
-		svHop(rig.clock.Add(-19*time.Second), 0, HopEndTarget),
-		svHop(rig.clock.Add(-18*time.Second), 280),
-	}
-	for range 2 { // the second press is within the debounce
-		if err := rig.MarkDisconnect(); err != nil {
-			t.Fatal(err)
-		}
-		rig.clock = rig.clock.Add(GameDisconnectDebounce / 2)
-	}
-	want := []GameDisconnect{{Time: svT0.Add(2 * time.Minute), MeasuredS: 3, LostS: 1, PeakRTTMs: 280}}
-	if saved := rig.saved(t); len(saved) != 1 || !reflect.DeepEqual(saved[0].Disconnects, want) {
-		t.Fatalf("saved at once: %+v, want disconnects %+v", saved, want)
-	}
-	if since := rig.hops.queries[len(rig.hops.queries)-1].Since; !since.Equal(svT0.Add(2*time.Minute + GameDisconnectDebounce/2 - GameDisconnectLookback)) {
-		t.Errorf("looked back to %v", since)
-	}
-
-	if err := rig.UndoDisconnect(); err != nil {
+	rig.clock = quiet.Add(3 * time.Minute)
+	if err := rig.Mark(MarkDisconnect); err != nil {
 		t.Fatal(err)
 	}
-	if saved := rig.saved(t); len(saved) != 1 || len(saved[0].Disconnects) != 0 {
-		t.Errorf("after undo: %+v", saved)
+	rig.clock = quiet.Add(210 * time.Second)
+	if err := rig.Mark(MarkLag); err != nil {
+		t.Fatal(err)
+	}
+	rig.clock = quiet.Add(235 * time.Second)
+	if err := rig.Mark(MarkLag); err != nil { // nothing in the 20 s before it
+		t.Fatal(err)
+	}
+
+	session := rig.saved(t)[0]
+	want := GameSpikeCounts{
+		Double:   GameSpikeCount{Count: 1},
+		Big:      GameSpikeCount{Count: 2, Disconnects: 1},
+		Dropouts: GameSpikeCount{Count: 1, Lags: 1},
+	}
+	if session.Spikes != want || session.NormalMs != 40 || session.PingedS != 240 || len(session.BigSpikes) != 3 {
+		t.Errorf("session %+v, want spikes %+v", session, want)
+	}
+	if cause := session.Disconnects[0].Cause; cause == nil || cause.DelayMs != 260 {
+		t.Errorf("disconnect blamed on %+v, want the 260 ms spike", cause)
+	}
+	if cause := session.Lags[0].Cause; cause == nil || cause.Lost != 40 || cause.DelayMs != 2040 {
+		t.Errorf("lag blamed on %+v, want the 2 s without answers", cause)
+	}
+	if mark := session.Lags[1]; !mark.Pinged || mark.Cause != nil {
+		t.Errorf("second lag %+v, want pings but no cause", mark)
+	}
+}
+
+func TestMarkDebounceAndUndo(t *testing.T) {
+	rig := gmNewRig(t)
+	for name, err := range map[string]error{"mark": rig.Mark(MarkLag), "undo": rig.UndoMark()} {
+		if !errors.Is(err, errNoGame) {
+			t.Errorf("%s without a game: %v", name, err)
+		}
+	}
+	rig.play("A", time.Minute)
+	if err := rig.UndoMark(); !errors.Is(err, errNoMark) {
+		t.Errorf("undo with none marked: %v", err)
+	}
+	if err := rig.Mark("nap"); !errors.Is(err, errMarkKind) {
+		t.Errorf("unknown kind: %v", err)
+	}
+
+	counts := func() [2]int {
+		session := rig.saved(t)[0]
+		return [2]int{len(session.Disconnects), len(session.Lags)}
+	}
+	for _, step := range []struct {
+		name string
+		do   func() error
+		want [2]int
+	}{
+		{"disconnect", func() error { return rig.Mark(MarkDisconnect) }, [2]int{1, 0}},
+		{"pressed twice", func() error { return rig.Mark(MarkDisconnect) }, [2]int{1, 0}},
+		{"lag right after is its own mark", func() error { return rig.Mark(MarkLag) }, [2]int{1, 1}},
+		{"undo takes the latest", rig.UndoMark, [2]int{1, 0}},
+		{"then the one before", rig.UndoMark, [2]int{0, 0}},
+	} {
+		rig.clock = rig.clock.Add(time.Second)
+		if err := step.do(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got := counts(); got != step.want {
+			t.Errorf("%s: %v disconnects and lags, want %v", step.name, got, step.want)
+		}
+	}
+}
+
+func TestMomentsAreSavedOnceAndSurviveARestart(t *testing.T) {
+	rig := gmNewRig(t)
+	rig.play("A", 10*time.Minute)
+	marked := rig.clock
+	if err := rig.Mark(MarkDisconnect); err != nil {
+		t.Fatal(err)
+	}
+	at := func(seconds int) time.Time { return marked.Add(time.Duration(seconds) * time.Second) }
+	load := func(rig *gmRig) {
+		rig.pingLog.samples = []GamePingSecond{{Timestamp: at(-1)}, {Timestamp: at(40)}}
+		rig.hops.samples = []HopSample{svHop(at(-2), 40), svHop(at(29), 40), svHop(at(31), 40)}
+		rig.handovers.samples = []HandoverSample{{Boundary: at(-3)}}
+	}
+	load(rig)
+
+	rig.clock = at(20)
+	rig.saveMoments()
+	if moments := rig.moments(t); len(moments) != 0 {
+		t.Fatalf("saved too early: %+v", moments)
+	}
+
+	restarted := gmNewRig(t, rig.saved(t)...)
+	load(restarted)
+	restarted.clock = at(3600)
+	restarted.saveMoments()
+	restarted.saveMoments()
+	moments := restarted.moments(t)
+	if len(moments) != 1 {
+		t.Fatalf("%d moments, want 1", len(moments))
+	}
+	moment := moments[0]
+	if moment.Game != "A" || moment.Kind != MarkDisconnect || !moment.Time.Equal(marked) ||
+		len(moment.Pings) != 1 || len(moment.Hops) != 2 || len(moment.Handovers) != 1 {
+		t.Errorf("moment %+v", moment)
+	}
+	if since := restarted.hops.asked()[0].Since; !since.Equal(marked.Add(-GameMomentBefore)) {
+		t.Errorf("read from %v", since)
+	}
+	if session := restarted.saved(t)[0]; !session.Disconnects[0].Recorded {
+		t.Errorf("not remembered as saved: %+v", session)
+	}
+
+	tooOld := gmNewRig(t, rig.saved(t)...)
+	tooOld.clock = marked.Add(LogRetention)
+	tooOld.saveMoments()
+	if moments := tooOld.moments(t); len(moments) != 0 {
+		t.Errorf("saved %d moments after the logs were pruned", len(moments))
 	}
 }
 
 func TestGamesViewSumsUpPerGame(t *testing.T) {
 	at := func(minute int) time.Time { return svT0.Add(time.Duration(minute) * time.Minute) }
 	rig := gmNewRig(t,
-		GameSession{Game: "A", Start: at(-300), End: at(-240), MeasuredS: 3500, ConnectionDrops: 2, LagSpikes: 9, Disconnects: []GameDisconnect{{Time: at(-250)}}},
-		GameSession{Game: "B", Start: at(-200), End: at(-170), MeasuredS: 1800, LagSpikes: 1},
-		GameSession{Game: "A", Start: at(-100), End: at(-90), MeasuredS: 600, ConnectionDrops: 1, Disconnects: []GameDisconnect{{Time: at(-95)}, {Time: at(-91)}}},
+		GameSession{
+			Game: "A", Start: at(-300), End: at(-240), PingedS: 3500,
+			Spikes:      GameSpikeCounts{Big: GameSpikeCount{Count: 2, Handover: 1, Disconnects: 1}},
+			BigSpikes:   []GameSpike{{Start: at(-280)}, {Start: at(-251)}},
+			Disconnects: []GameMark{{Time: at(-250)}},
+		},
+		GameSession{Game: "B", Start: at(-200), End: at(-170), PingedS: 1800, Lags: []GameMark{{Time: at(-180)}}},
+		GameSession{
+			Game: "A", Start: at(-100), End: at(-90), PingedS: 600,
+			Spikes:      GameSpikeCounts{Double: GameSpikeCount{Count: 4, Local: 1}, Big: GameSpikeCount{Count: 1, Lags: 1}},
+			BigSpikes:   []GameSpike{{Start: at(-95)}},
+			Disconnects: []GameMark{{Time: at(-91)}},
+			Lags:        []GameMark{{Time: at(-94)}},
+		},
 	)
 	view := rig.View()
 	want := []GameTotals{
-		{Game: "A", Sessions: 2, PlayedS: 4200, MeasuredS: 4100, Disconnects: 3, ConnectionDrops: 3, LagSpikes: 9, LastPlayed: at(-90)},
-		{Game: "B", Sessions: 1, PlayedS: 1800, MeasuredS: 1800, LagSpikes: 1, LastPlayed: at(-170)},
+		{
+			Game: "A", Sessions: 2, PlayedS: 4200, PingedS: 4100, Disconnects: 2, Lags: 1, LastPlayed: at(-90),
+			Spikes: GameSpikeCounts{Double: GameSpikeCount{Count: 4, Local: 1}, Big: GameSpikeCount{Count: 3, Handover: 1, Disconnects: 1, Lags: 1}},
+		},
+		{Game: "B", Sessions: 1, PlayedS: 1800, PingedS: 1800, Lags: 1, LastPlayed: at(-170)},
 	}
 	if !reflect.DeepEqual(view.Games, want) {
 		t.Errorf("games %+v\nwant  %+v", view.Games, want)
 	}
-	if view.Current != nil || len(view.Disconnects) != 3 || !view.Disconnects[0].Time.Equal(at(-91)) {
-		t.Errorf("view %+v, want three disconnects, newest first, and nothing running", view)
+	var marks []string
+	for _, mark := range view.Marks {
+		marks = append(marks, mark.Game+" "+mark.Kind)
+	}
+	if want := []string{"A disconnect", "A lag", "B lag", "A disconnect"}; view.Current != nil || !reflect.DeepEqual(marks, want) {
+		t.Errorf("marks %v, want %v and nothing running", marks, want)
+	}
+	if len(view.BigSpikes) != 3 || !view.BigSpikes[0].Start.Equal(at(-95)) {
+		t.Errorf("big spikes %+v, want three, newest first", view.BigSpikes)
 	}
 
 	rig.play("B", time.Minute)
@@ -221,46 +322,68 @@ func TestGamesViewSumsUpPerGame(t *testing.T) {
 	}
 }
 
+func TestGameSessionReadsTheFirstFormat(t *testing.T) {
+	const line = `{"game":"A","start":"2026-12-31T18:00:00Z","end":"2026-12-31T19:00:00Z","measured_s":3600,"connection_drops":2,"lag_spikes":5,"disconnects":[{"time":"2026-12-31T18:30:00Z","measured_s":60,"lost_s":1,"peak_rtt_ms":90}]}`
+	var session GameSession
+	if err := json.Unmarshal([]byte(line), &session); err != nil {
+		t.Fatal(err)
+	}
+	if session.Game != "A" || session.PingedS != 0 || len(session.Disconnects) != 1 || session.Disconnects[0].Pinged {
+		t.Errorf("read %+v", session)
+	}
+}
+
 func TestGameRoutes(t *testing.T) {
 	rig := gmNewRig(t)
-	call := func(games *GameTracker, method, contentType string) *httptest.ResponseRecorder {
-		request := httptest.NewRequest(method, RouteGameDisconnect, strings.NewReader("{}"))
+	call := func(games *GameTracker, method, contentType, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, RouteGameMark, strings.NewReader(body))
 		request.Header.Set("Content-Type", contentType)
 		recorder := httptest.NewRecorder()
-		newGameDisconnectHandler(games)(recorder, request)
+		newGameMarkHandler(games)(recorder, request)
 		return recorder
 	}
-	const asJSON = "application/json"
+	const asJSON, lag = "application/json", `{"kind":"lag"}`
 
-	if got := svGet(t, newGamesHandler(nil), RouteGames).Body.String(); got != `{"supported":false,"games":[],"disconnects":[]}`+"\n" {
+	if got := svGet(t, newGamesHandler(nil), RouteGames).Body.String(); got != `{"supported":false,"games":[],"marks":[],"big_spikes":[]}`+"\n" {
 		t.Errorf("without a tracker: %s", got)
 	}
+	if got := call(rig.GameTracker, http.MethodPost, asJSON, lag).Code; got != http.StatusConflict {
+		t.Errorf("without a game: %d", got)
+	}
+	rig.play("A", time.Minute)
 	for name, c := range map[string]struct {
 		recorder *httptest.ResponseRecorder
 		want     int
 	}{
-		"get":        {call(rig.GameTracker, http.MethodGet, asJSON), http.StatusMethodNotAllowed},
-		"form post":  {call(rig.GameTracker, http.MethodPost, "text/plain"), http.StatusUnsupportedMediaType},
-		"no tracker": {call(nil, http.MethodPost, asJSON), http.StatusConflict},
-		"no game":    {call(rig.GameTracker, http.MethodPost, asJSON), http.StatusConflict},
+		"get":          {call(rig.GameTracker, http.MethodGet, asJSON, ""), http.StatusMethodNotAllowed},
+		"form post":    {call(rig.GameTracker, http.MethodPost, "text/plain", lag), http.StatusUnsupportedMediaType},
+		"no tracker":   {call(nil, http.MethodPost, asJSON, lag), http.StatusConflict},
+		"not json":     {call(rig.GameTracker, http.MethodPost, asJSON, "lag"), http.StatusBadRequest},
+		"unknown kind": {call(rig.GameTracker, http.MethodPost, asJSON, `{"kind":"nap"}`), http.StatusBadRequest},
+		"none to undo": {call(rig.GameTracker, http.MethodDelete, asJSON, ""), http.StatusConflict},
 	} {
 		if c.recorder.Code != c.want {
 			t.Errorf("%s: %d, want %d", name, c.recorder.Code, c.want)
 		}
 	}
 
-	rig.play("A", time.Minute)
 	for _, step := range []struct {
-		method string
-		want   int
-	}{{http.MethodPost, 1}, {http.MethodDelete, 0}} {
-		recorder := call(rig.GameTracker, step.method, asJSON)
+		method, body string
+		disconnects  int
+		lags         int
+	}{
+		{http.MethodPost, lag, 0, 1},
+		{http.MethodPost, `{"kind":"disconnect"}`, 1, 1},
+		{http.MethodDelete, "", 0, 1},
+	} {
+		rig.clock = rig.clock.Add(time.Second)
+		recorder := call(rig.GameTracker, step.method, asJSON, step.body)
 		var view gamesView
 		if err := json.Unmarshal(recorder.Body.Bytes(), &view); err != nil || recorder.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", step.method, recorder.Code, recorder.Body)
+			t.Fatalf("%s %s: %d %s", step.method, step.body, recorder.Code, recorder.Body)
 		}
-		if !view.Supported || len(view.Disconnects) != step.want || view.Games[0].Disconnects != step.want {
-			t.Errorf("%s: %+v, want %d disconnects", step.method, view, step.want)
+		if !view.Supported || view.Games[0].Disconnects != step.disconnects || view.Games[0].Lags != step.lags {
+			t.Errorf("%s %s: %+v, want %d disconnects and %d lags", step.method, step.body, view, step.disconnects, step.lags)
 		}
 	}
 }

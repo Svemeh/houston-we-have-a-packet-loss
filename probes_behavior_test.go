@@ -548,7 +548,7 @@ func TestFastProbeSendFeedsPingOnce(t *testing.T) {
 	// PingOnce at origin-400ms reads probes sent in [end-1s, end) with end = start+FastProbeLead.
 	clock.at = origin.Add(-FastProbeLead)
 	got := fast.PingOnce(context.Background())
-	want := PingSample{Timestamp: origin.Add(-FastProbeLead), Target: PopHopKey, Sent: 4, Dropped: 1, RTTMs: 30}
+	want := PingSample{Timestamp: origin.Add(-FastProbeLead), Target: PopHopKey, Sent: 4, Dropped: 1, RTTMs: 30, PeakMs: 40}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
