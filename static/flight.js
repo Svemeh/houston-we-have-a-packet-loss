@@ -12,53 +12,28 @@
   const ARRIVE = 0.75; // the sky's controls appear
   const PANELS_RETURN = 0.42; // the dashboard's panels are back from here
   const DOCK = 0.1; // the right-hand panel changes its contents from here; on the way back it does so at once
-  const MAX_FRAME_MS = 50; // a slow frame delays the flight instead of skipping part of it
-  const SCROLLED_PX = 40; // further down than this, the page fades to the top first
-  const FADE_MS = 160;
   const SCRIPTS = ["/vendor/topojson-client.min.js", "/globe.js"];
 
   const root = document.documentElement;
   const hero = document.getElementById("hero");
   const topbar = hero && hero.querySelector(".topbar");
-  const panels = hero && hero.querySelector(".hero-grid");
-  const deck = document.querySelector(".deck");
   const drawnLayers = document.querySelectorAll(".scene, .path");
   const readout = document.getElementById("readout");
   const drawing = window.houstonScene;
-  if (!hero || !drawing || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const pages = window.houstonPages;
+  if (!pages) return;
+  const { share, ease, soften } = pages;
 
-  const dashboardTitle = document.title;
   const readoutHome = document.createComment("readout");
-  let loading = null;
   let sky = null;
-  let boundForSky = false;
-  let progress = 0; // 0 is the dashboard, 1 is the sky
   let from = null;
   let scrollbar = 0;
-  let frame = 0;
-  let lastFrame = 0;
-  let sizeAtStart = "";
-
-  const share = ([start, end]) => Math.min(1, Math.max(0, (progress - start) / (end - start)));
-  const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
-  const soften = (t) => t * t * (3 - 2 * t);
-  const windowSize = () => `${window.innerWidth}x${window.innerHeight}`;
-  const scrollToTop = () => window.scrollTo({ top: 0, behavior: "instant" });
+  let turns = 0; // counts changes of direction, so a slow start can tell it is out of date
 
   // ---- Loading ---------------------------------------------------------------
 
-  const loadScript = (src) => new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = src;
-    script.onload = resolve;
-    script.onerror = () => reject(new Error(`could not load ${src}`));
-    document.head.appendChild(script);
-  });
-
-  const loadSky = async () => {
-    const response = await fetch("/sky");
-    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+  const load = async () => {
+    const page = await pages.fetchPage("/sky");
     const main = document.importNode(page.querySelector(".sky-layout"), true);
     const slot = main.querySelector(".readout"); // the dashboard's own readout moves in here
     slot.replaceChildren();
@@ -68,17 +43,15 @@
     measureStage(main);
     topbar.appendChild(document.importNode(page.querySelector(".stage-hint"), true));
     hero.appendChild(main);
-    for (const src of SCRIPTS) await loadScript(src);
+    for (const src of SCRIPTS) await pages.loadScript(src);
     const globe = window.houstonGlobe;
     if (!globe) throw new Error("the globe needs WebGL");
     const view = pose(main);
     await Promise.all([globe.ready, globe.loadMask(view.look.maskUrl)]);
     globe.fly(view, { travelled: 0, photo: 0.5, lines: 1 }); // draws once, so the textures are in place before the flight
     globe.sleep();
-    sky = { main, slot, globe, stage: main.querySelector(".stage-column"), title: page.title };
-    return sky;
+    sky = { main, slot, globe, stage: main.querySelector(".stage-column") };
   };
-  const prepare = () => (loading = loading || loadSky());
 
   const measureStage = (main) => {
     main.style.setProperty("--bar", `${topbar.offsetHeight}px`);
@@ -93,52 +66,43 @@
 
   // ---- Flight ----------------------------------------------------------------
 
-  const cue = () => {
-    root.classList.toggle("dock-sky", boundForSky && progress > DOCK);
-    root.classList.toggle("to-sky", boundForSky || progress > PANELS_RETURN);
-    root.classList.toggle("sky-arrived", boundForSky && progress > ARRIVE);
+  const cue = (progress) => {
+    root.classList.toggle("dock-sky", track.forward && progress > DOCK);
+    root.classList.toggle("to-sky", track.forward || progress > PANELS_RETURN);
+    root.classList.toggle("sky-arrived", track.forward && progress > ARRIVE);
   };
 
-  const fly = (now) => {
-    const step = Math.min(now - lastFrame, MAX_FRAME_MS) / FLIGHT_MS;
-    lastFrame = now;
-    progress = Math.min(1, Math.max(0, progress + (boundForSky ? step : -step)));
-    const travelled = ease(share(TRAVEL)), lines = share(TAKE_OVER), photo = soften(share(PHOTO));
+  const track = pages.track(FLIGHT_MS, (progress) => {
+    const travelled = ease(share(progress, TRAVEL)), lines = share(progress, TAKE_OVER), photo = soften(share(progress, PHOTO));
     sky.globe.fly(from, { travelled, photo, lines });
     sky.stage.style.setProperty("--ground-fade", 1 - photo);
-    sky.stage.style.opacity = share(COVER);
+    sky.stage.style.opacity = share(progress, COVER);
     for (const layer of drawnLayers) layer.style.opacity = 1 - lines;
     document.body.style.paddingRight = `${scrollbar * (1 - travelled)}px`;
-    cue();
-    if (boundForSky && progress === 1) arrive();
-    else if (!boundForSky && progress === 0) finish();
-    else frame = requestAnimationFrame(fly);
-  };
-  const start = () => {
-    cancelAnimationFrame(frame);
-    lastFrame = performance.now();
-    frame = requestAnimationFrame(fly);
-  };
+    cue(progress);
+    if (track.forward && progress === 1) arrive();
+    else if (!track.forward && progress === 0) finish();
+  });
 
   // Hides the page's scrollbar without letting the page jump sideways.
   const holdPage = () => {
     scrollbar = window.innerWidth - root.clientWidth;
-    root.classList.add("is-moving");
+    root.classList.add("is-moving", "is-flying");
     document.body.style.paddingRight = `${scrollbar}px`;
   };
 
   const arrive = () => {
-    root.classList.replace("is-moving", "is-sky");
+    root.classList.remove("is-moving", "is-flying");
+    root.classList.add("is-sky");
     document.body.style.paddingRight = "";
     sky.globe.land();
     sky.main.inert = false;
   };
 
   const finish = () => {
-    root.classList.remove("is-moving", "to-sky", "dock-sky", "sky-arrived");
+    root.classList.remove("is-moving", "is-flying", "to-sky", "dock-sky", "sky-arrived");
     for (const layer of drawnLayers) layer.style.opacity = "";
     document.body.style.paddingRight = "";
-    panels.inert = deck.inert = false;
     if (sky) {
       sky.globe.sleep();
       sky.main.classList.remove("is-shown");
@@ -148,43 +112,24 @@
       }
     }
     drawing.release();
-    if (windowSize() !== sizeAtStart) window.dispatchEvent(new Event("resize"));
+    pages.done();
   };
 
-  const fadePage = (opacity) => document.body.animate({ opacity }, { duration: FADE_MS, fill: "forwards" }).finished;
-
-  const toSky = async () => {
-    boundForSky = true;
-    markPage("/sky");
+  const go = async () => {
+    const turn = ++turns;
+    track.forward = true;
     if (!root.classList.contains("is-moving")) {
-      sizeAtStart = windowSize();
-      if (window.scrollY > SCROLLED_PX) {
-        const faded = await fadePage([1, 0]);
-        root.classList.add("to-sky");
-        scrollToTop();
-        faded.cancel();
-        fadePage([0, 1]).then((animation) => animation.cancel());
-        if (!boundForSky) return finish();
-      }
-      scrollToTop();
+      await pages.goToTop(() => root.classList.add("to-sky"));
+      if (turn !== turns) return;
       holdPage();
-      panels.inert = deck.inert = true;
     }
     root.classList.add("to-sky");
-    try {
-      await prepare();
-    } catch (error) {
-      console.warn("opening the sky page instead", error);
-      window.location.replace("/sky");
-      return;
-    }
-    if (!boundForSky) return;
-    document.title = sky.title;
+    if (!(await pages.ready("/sky")) || turn !== turns) return;
     if (!readoutHome.isConnected) {
       readout.replaceWith(readoutHome);
       sky.slot.replaceWith(readout);
     }
-    if (progress === 0) {
+    if (track.progress === 0) {
       measureStage(sky.main);
       from = pose(sky.main);
       sky.globe.reset();
@@ -192,59 +137,28 @@
     drawing.hold();
     sky.main.classList.add("is-shown");
     sky.globe.wake();
-    start();
+    track.start();
   };
 
-  const toDashboard = async () => {
-    boundForSky = false;
-    markPage("/");
-    if (progress === 0) return finish();
+  const back = async () => {
+    const turn = ++turns;
+    track.forward = false;
+    if (track.progress === 0) return finish();
     if (root.classList.contains("is-sky")) {
       root.classList.remove("sky-arrived", "dock-sky");
       sky.main.inert = true;
       await sky.globe.settle();
-      if (boundForSky) return;
-      scrollToTop();
+      if (turn !== turns) return;
+      await pages.goToTop();
+      if (turn !== turns) return;
       root.classList.remove("is-sky");
       holdPage();
       drawing.refresh();
       from = pose(sky.main);
       document.body.style.paddingRight = "";
     }
-    start();
+    track.start();
   };
 
-  // ---- Navigation ------------------------------------------------------------
-
-  const markPage = (path) => {
-    if (path === "/") document.title = dashboardTitle;
-    for (const link of topbar.querySelectorAll(".pages a")) {
-      if (link.getAttribute("href") === path) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
-    }
-  };
-
-  document.addEventListener("click", (event) => {
-    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = event.target.closest("a[href]"), path = link && link.getAttribute("href");
-    if (path !== "/sky" && !(path === "/" && boundForSky)) return;
-    event.preventDefault();
-    if ((path === "/sky") === boundForSky) return;
-    history.pushState(null, "", path);
-    if (path === "/sky") toSky();
-    else toDashboard();
-  });
-  window.addEventListener("popstate", () => {
-    const wantsSky = window.location.pathname === "/sky";
-    if (wantsSky === boundForSky) return;
-    if (wantsSky) toSky();
-    else toDashboard();
-  });
-
-  // Start loading the globe as soon as someone aims for the link.
-  for (const link of document.querySelectorAll('a[href="/sky"]')) {
-    for (const kind of ["pointerenter", "touchstart", "focus"]) {
-      link.addEventListener(kind, () => prepare().catch(() => {}), { passive: true });
-    }
-  }
+  pages.add("/sky", { load, go, back });
 })();

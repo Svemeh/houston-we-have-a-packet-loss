@@ -92,22 +92,30 @@
     }
   };
 
-  shared.liveStream = (url, attach, onResume) => {
+  // isOnShow tells whether someone can see a page. pages.js can hold two in one tab and publishes which one is up.
+  shared.isOnShow = (page) => !document.hidden && (!page || !shared.page || shared.page === page);
+
+  // liveStream is open only while its page is on show: a browser allows six connections to Houston in total.
+  shared.liveStream = (url, attach, onResume, page) => {
     let source = null;
-    const open = () => {
-      source = new EventSource(url);
-      attach(source);
-    };
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        if (source) source.close();
+    const sync = () => {
+      const wanted = shared.isOnShow(page), opens = wanted && !source;
+      if (!wanted && source) {
+        source.close();
         source = null;
-      } else if (!source) {
-        open();
-        if (onResume) onResume();
       }
-    });
-    if (!document.hidden) open();
+      if (opens) {
+        source = new EventSource(url);
+        attach(source);
+      }
+      return opens;
+    };
+    const resync = () => {
+      if (sync() && onResume) onResume();
+    };
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("houston:page", resync);
+    sync();
   };
 
   shared.liveStream(SKY_EVENTS_URL, (stream) => {

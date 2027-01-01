@@ -135,7 +135,7 @@
           appendNewer(state.hops, point);
         } catch {}
       };
-    }, loadRange);
+    }, loadRange, "diagnostics");
     shared.liveStream("/events", (telStream) => {
       telStream.addEventListener("backfill", (event) => {
         try {
@@ -150,7 +150,7 @@
           appendNewer(state.tel, sample);
         } catch {}
       };
-    });
+    }, null, "diagnostics");
   };
 
   const prepareCanvas = (canvas) => {
@@ -342,7 +342,7 @@
     google: [720, 214],
   };
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const chainParts = {};
+  const chainParts = { hops: {}, nodes: {} };
 
   const svgEl = (parent, tag, attributes, text) => {
     const element = document.createElementNS(SVG_NS, tag);
@@ -363,11 +363,11 @@
       cloudflare: `${limbArc(popX, popX + 40)}C${popX + 90} ${limbY(popX + 90)} ${popX + 85} ${NODE.cloudflare[1]} ${popX + 130} ${NODE.cloudflare[1]}L${NODE.cloudflare[0]} ${NODE.cloudflare[1]}`,
       google: `${limbArc(popX, popX + 40)}C${popX + 90} ${limbY(popX + 90)} ${popX + 85} ${NODE.google[1]} ${popX + 130} ${NODE.google[1]}L${NODE.google[0]} ${NODE.google[1]}`,
     };
-    for (const [key, d] of Object.entries(paths)) chainParts[key] = { path: svgEl(svg, "path", { d, class: "chain-seg" }) };
+    for (const [key, d] of Object.entries(paths)) chainParts.hops[key] = { path: svgEl(svg, "path", { d, class: "chain-seg" }) };
 
     const labelAt = (key, x, y) => {
-      chainParts[key].rtt = svgEl(svg, "text", { x, y, class: "chain-value", "text-anchor": "middle" }, "—");
-      chainParts[key].loss = svgEl(svg, "text", { x, y: y + 15, class: "chain-note", "text-anchor": "middle" }, "");
+      chainParts.hops[key].rtt = svgEl(svg, "text", { x, y, class: "chain-value", "text-anchor": "middle" }, "—");
+      chainParts.hops[key].loss = svgEl(svg, "text", { x, y: y + 15, class: "chain-note", "text-anchor": "middle" }, "");
     };
     labelAt("lan", (macX + routerX) / 2, limbY((macX + routerX) / 2) - 28);
     labelAt("dish", (routerX + dishX) / 2, limbY((routerX + dishX) / 2) - 28);
@@ -378,18 +378,27 @@
     const nodes = [["mac", "this machine", "below"], ["router", "router", "below"], ["dish", "dish", "below"], ["pop", "PoP", "below"], ["cloudflare", CLOUDFLARE, "right"], ["google", GOOGLE, "right"]];
     for (const [key, label, place] of nodes) {
       const [x, y] = NODE[key];
-      svgEl(svg, "circle", { cx: x, cy: y, r: 6, class: "chain-node" });
+      const mark = svgEl(svg, "circle", { cx: x, cy: y, r: 6, class: "chain-node" });
       const text = place === "right" ? { x: x + 13, y: y + 4, "text-anchor": "start" } : { x, y: y + 28, "text-anchor": "middle" };
-      chainParts[`node-${key}`] = svgEl(svg, "text", { ...text, class: "chain-label" }, label);
+      chainParts.nodes[key] = { mark, label: svgEl(svg, "text", { ...text, class: "chain-label" }, label) };
     }
     svgEl(svg, "path", { d: "M-8 -9h3.5v18h-3.5zM4.5 -9h3.5v18h-3.5zM-8 -1.7h16v3.4h-16z", transform: `translate(${satX} ${satY})`, class: "chain-sat" });
     const satLine = svgEl(svg, "text", { x: satX + 18, y: satY - 4, "text-anchor": "start" });
     chainParts.satName = svgEl(satLine, "tspan", { class: "chain-value" }, "satellite unknown");
     chainParts.satNote = svgEl(satLine, "tspan", { class: "chain-note", dx: 8 }, "");
+
+    // What descent.js needs to turn the dashboard's path into this chain.
+    window.houstonChain = {
+      svg,
+      limb: LIMB,
+      hops: chainParts.hops,
+      nodes: chainParts.nodes,
+      satellite: { at: { x: satX, y: satY }, line: satLine, name: chainParts.satName, note: chainParts.satNote },
+    };
   };
 
   const setSegment = (key, rttText, lossText, state, missing) => {
-    const part = chainParts[key];
+    const part = chainParts.hops[key];
     const tone = state === "is-clean" ? "" : state;
     part.path.setAttribute("class", `chain-seg ${missing ? "is-missing" : state}`);
     part.rtt.textContent = rttText;
@@ -542,7 +551,9 @@
   window.addEventListener("houston:sky", drawChain);
   connectLive();
   loadRange();
-  setInterval(redraw, 1000);
+  setInterval(() => {
+    if (window.houstonSky.isOnShow("diagnostics")) redraw();
+  }, 1000);
   setInterval(() => {
     if (state.range.spanMs > REFETCH_RANGES_LONGER_THAN_MS) loadRange();
   }, REFETCH_MS);

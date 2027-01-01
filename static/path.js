@@ -235,7 +235,7 @@
 
   let polling = false;
   const poll = async () => {
-    if (document.hidden || polling) return;
+    if (polling || !shared.isOnShow("dashboard")) return;
     polling = true;
     try {
       const [hops, telemetry] = await Promise.all([fetchJson(`/hopshistory?range=${FETCH_RANGE}`), fetchJson(`/history?range=${FETCH_RANGE}`)]);
@@ -301,6 +301,13 @@
   window.addEventListener("houston:scene", redraw);
   for (const kind of ["sky", "serving", "location"]) window.addEventListener(`houston:${kind}`, moveSatellite);
   document.addEventListener("visibilitychange", poll);
+  window.addEventListener("houston:page", poll);
+
+  // What descent.js needs to turn this path into the chain on the diagnostics page.
+  window.houstonPath = {
+    ...parts,
+    satellite: { at: () => ({ x: apex.x, y: apex.y, known: apex.known }), name: satelliteName, detail: satelliteDetail },
+  };
   redraw();
   poll();
   setInterval(poll, POLL_MS);

@@ -415,7 +415,7 @@
   };
 
   const pollBursts = async () => {
-    if (document.hidden) return;
+    if (!window.houstonSky.isOnShow("diagnostics")) return;
     try {
       const [payload, serving, live] = await Promise.all([
         fetchJson("/handovers?range=1m"),
@@ -457,9 +457,11 @@
   byId("burst-next").addEventListener("click", () => step(1));
   window.addEventListener("houston:diag-range", (event) => setRange(event.detail.spanMs));
   window.addEventListener("resize", redraw);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) loadBursts();
-  });
+  const catchUp = () => {
+    if (window.houstonSky.isOnShow("diagnostics")) loadBursts();
+  };
+  document.addEventListener("visibilitychange", catchUp);
+  window.addEventListener("houston:page", catchUp);
 
   state.spanMs = Number(document.body.dataset.rangeMs) || state.spanMs;
   loadRollups();

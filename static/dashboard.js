@@ -1055,7 +1055,7 @@
       selectRange(viewWindow.selectedRange.id);
       loadIncidents();
       loadSummaryTiles();
-    });
+    }, "dashboard");
   }
 
   function connectToPingStream() {
@@ -1083,7 +1083,7 @@
       // Losing the dashboard server says nothing about the internet, so show no
       // reading rather than a stale one.
       eventSource.onerror = () => clearPingReadouts();
-    });
+    }, null, "dashboard");
   }
 
   // Repaint once per second even without new data, so the strip keeps

@@ -1571,6 +1571,13 @@ footer {
 }
 
 /* ---- Flight from the dashboard to the sky --------------------------------- */
+/* Pages that still load the normal way fade into each other. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+
 /* flight.js sets the classes on <html>. "to-sky" clears the dashboard, "dock-sky" changes the right-hand
    panel over, "sky-arrived" brings the sky's controls, "is-sky" is the settled page. */
 
@@ -1587,7 +1594,7 @@ footer {
   visibility: visible;
 }
 
-.is-moving {
+.is-flying {
   overflow: hidden;
 }
 
@@ -1607,24 +1614,24 @@ footer {
     opacity 0.35s;
 }
 
-.to-sky .status {
+:is(.to-sky, .to-diagnostics) .status {
   opacity: 0;
   transform: translateX(-56px);
 }
 
-.to-sky .instruments,
-.to-sky .incidents {
+:is(.to-sky, .to-diagnostics) .instruments,
+:is(.to-sky, .to-diagnostics) .incidents {
   opacity: 0;
   transform: translateY(56px);
 }
 
-.to-sky .scene svg {
+:is(.to-sky, .to-diagnostics) .scene svg {
   opacity: 0;
   transform: translate(40px, -72px);
 }
 
-.to-sky .path-area,
-.to-sky .deck {
+:is(.to-sky, .to-diagnostics) .path-area,
+:is(.to-sky, .to-diagnostics) .deck {
   opacity: 0;
 }
 
@@ -1687,15 +1694,15 @@ footer {
   overflow: visible;
 }
 
-.is-sky .hero-grid {
+:is(.is-sky, .is-diagnostics) .hero-grid {
   position: absolute;
   inset: 0;
   overflow: hidden;
   visibility: hidden;
 }
 
-.is-sky .scene,
-.is-sky .path {
+:is(.is-sky, .is-diagnostics) .scene,
+:is(.is-sky, .is-diagnostics) .path {
   display: none;
 }
 
@@ -1706,7 +1713,7 @@ footer {
   height: auto;
 }
 
-.is-sky .deck {
+:is(.is-sky, .is-diagnostics) .deck {
   height: 0;
   padding-top: 0;
   padding-bottom: 0;
@@ -1775,6 +1782,143 @@ footer {
   .to-sky .stage-hint {
     opacity: 1;
   }
+}
+
+.is-descending .hero {
+  overflow-x: clip;
+}
+
+/* descent.js does the same for the diagnostics. "to-diagnostics" clears the dashboard, "is-descending" shows the path
+   on its way, "diagnostics-in" brings the diagnostics' panels, "is-diagnostics" is the settled page. */
+
+.to-diagnostics .incidents {
+  transform: translateX(56px);
+}
+
+.packet {
+  transition: scale 0.2s;
+}
+
+.to-diagnostics .packet {
+  scale: 0;
+}
+
+/* The diagnostics page's own background, over the dashboard's. */
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--space), var(--ground) 420px);
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+
+.to-diagnostics .hero::before {
+  opacity: 1;
+}
+
+.scene canvas {
+  transform-origin: 0 0;
+}
+
+.descent {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.descent text {
+  paint-order: stroke;
+  stroke: rgb(5, 10, 18);
+  stroke-width: 3.4px;
+  stroke-linejoin: round;
+}
+
+.is-descending .descent {
+  visibility: visible;
+}
+
+.is-descending .path,
+.is-descending .diag-chain {
+  visibility: hidden;
+}
+
+.dashboard-page .topbar > .range-bar {
+  grid-area: 1 / 3;
+  justify-self: end;
+  margin-block: -8px; /* keeps the bar from making the dashboard's top bar taller */
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.3s,
+    visibility 0.3s;
+}
+
+.diagnostics-in .topbar > .range-bar {
+  opacity: 1;
+  visibility: visible;
+}
+
+.to-diagnostics .connection-status {
+  opacity: 0;
+}
+
+.diag-layout.is-embedded {
+  position: absolute;
+  top: var(--bar);
+  left: 0;
+  right: 0;
+  visibility: hidden;
+}
+
+.diag-layout.is-embedded.is-shown {
+  visibility: visible;
+}
+
+/* The first panel fades in around the path, the ones below rise from under it. */
+.diag-layout.is-embedded > .slab,
+.diag-layout.is-embedded > .slab:first-child > :not(.chain-scroll) {
+  opacity: 0;
+  transition:
+    opacity 0.35s ease-out,
+    transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.diag-layout.is-embedded > .slab + .slab {
+  transform: translateY(56px);
+}
+
+.diag-layout.is-embedded > .slab:first-child > :not(.chain-scroll) {
+  transform: translateY(20px);
+}
+
+.diagnostics-in .diag-layout.is-embedded > .slab,
+.diagnostics-in .diag-layout.is-embedded > .slab:first-child > :not(.chain-scroll) {
+  opacity: 1;
+  transform: none;
+}
+
+.diagnostics-in .diag-layout.is-embedded > .slab + .slab {
+  transition-delay: 0.12s;
+}
+
+.diagnostics-in .diag-layout.is-embedded > .slab:first-child > .chain-scroll ~ * {
+  transition-delay: 0.08s;
+}
+
+.is-diagnostics .hero {
+  height: auto;
+  min-height: 100svh;
+  max-height: none;
+}
+
+.is-diagnostics .diag-layout.is-embedded {
+  position: relative;
+  top: auto;
 }
 
 /* ---- Diagnostics page ---------------------------------------------------- */
@@ -2097,11 +2241,12 @@ footer {
     padding: 7px 8px;
     text-align: center;
   }
-  .diag-page .range-bar {
+  .topbar > .range-bar,
+  .dashboard-page .topbar > .range-bar {
     grid-column: 2;
     grid-row: 1;
   }
-  .diag-page .range-button {
+  .topbar .range-button {
     padding: 5px 9px;
   }
   .path text,
