@@ -137,3 +137,44 @@ func TestPruneKeepsLinesAppendedDuringCopy(t *testing.T) {
 		t.Error("prune left its temp file behind")
 	}
 }
+
+func TestScanLogTailKnowsWhenItWentFarEnoughBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	logFile, err := OpenLogFile[PingSample](path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+	now := time.Now()
+	for secondsAgo := 100; secondsAgo > 0; secondsAgo-- {
+		if err := logFile.Append(PingSample{Timestamp: now.Add(-time.Duration(secondsAgo) * time.Second), Target: "1.1.1.1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size, err := logFile.flushedSize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := size / 2
+
+	for _, c := range []struct {
+		name       string
+		secondsAgo float64
+		tail       int64
+		complete   bool
+		count      int
+	}{
+		{"cutoff inside the tail", 10.5, half, true, 10},
+		{"cutoff before the tail", 90.5, half, false, 49},
+		{"nothing new enough", 0.5, half, true, 0},
+		{"whole file", 200, readWholeFile, true, 100},
+	} {
+		samples, complete, err := scanLogTail[PingSample](path, now.Add(-time.Duration(c.secondsAgo*float64(time.Second))), c.tail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if complete != c.complete || len(samples) != c.count {
+			t.Errorf("%s: %d samples, complete %v; want %d, %v", c.name, len(samples), complete, c.count, c.complete)
+		}
+	}
+}
