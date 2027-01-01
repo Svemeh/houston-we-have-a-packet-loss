@@ -9,7 +9,9 @@
   const ROLLUP_REFETCH_MS = 5 * 60 * 1000;
   const HOUR_MS = 60 * 60 * 1000;
   const SATELLITE_PENDING_MS = 60 * 1000;
+  const AXIS_FONT_PX = 11.5;
 
+  const shared = window.houstonSky;
   const byId = (id) => document.getElementById(id);
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour12: false });
@@ -106,17 +108,9 @@
   };
 
   const prepareCanvas = (canvas) => {
-    const ratio = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth, height = canvas.clientHeight;
-    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-    }
-    const context = canvas.getContext("2d");
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    context.font = `10px ${css("--mono")}`;
-    return { context, width, height };
+    const prepared = shared.prepareCanvas(canvas);
+    prepared.context.font = `${AXIS_FONT_PX}px ${css("--type")}`;
+    return prepared;
   };
 
   const drawSlots = () => {
@@ -291,7 +285,8 @@
     for (const offset of [-600, -400, -200, 0, 200, 400, 600, 800]) {
       if (offset < minOffset - 1 || offset > maxOffset + 1) continue;
       context.fillStyle = offset === 0 ? css("--text") : css("--label-dim");
-      context.fillText(offset === 0 ? "handover" : `${offset > 0 ? "+" : ""}${offset} ms`, xOf(offset), height - 3);
+      const text = offset === 0 ? "handover" : `${offset > 0 ? "+" : ""}${offset} ms`, half = context.measureText(text).width / 2;
+      context.fillText(text, Math.min(width - half, Math.max(half, xOf(offset))), height - 3);
     }
     context.textAlign = "left";
 
@@ -315,7 +310,7 @@
     } else {
       const position = selected === bursts.length - 1 ? "latest" : `${selected + 1}/${bursts.length}`;
       const outcome = burst.lostCount ? `lost ${burst.lostCount}` : "clean";
-      label.textContent = `${clock(burst.t)} · ${outcome} · peak ${burst.peak == null ? "—" : Math.round(burst.peak)} ms · ${position}`;
+      label.textContent = `${clock(burst.t)}, ${outcome}, peak ${burst.peak == null ? "—" : Math.round(burst.peak)} ms (${position})`;
       label.classList.toggle("is-lost", burst.lostCount > 0);
     }
     byId("burst-prev").disabled = !burst || selected === 0;
@@ -327,7 +322,7 @@
       `<span><i style="background:var(--chart-download);opacity:.4"></i>p50–p90 RTT of ${bursts.length} bursts ${since}</span>`,
       `<span><i style="background:var(--text)"></i>${!burst || selected === bursts.length - 1 ? "latest handover" : `handover at ${clock(burst.t)}`}</span>`,
       `<span><i style="background:var(--alarm)"></i>lost ping</span>`,
-      gaps.length ? `<span>loss gap p50 <b>${quantile(gaps, 0.5)} ms</b> · p90 <b>${quantile(gaps, 0.9)} ms</b></span>` : "",
+      gaps.length ? `<span>loss gap p50 <b>${quantile(gaps, 0.5)} ms</b>, p90 <b>${quantile(gaps, 0.9)} ms</b></span>` : "",
     ].join("");
   };
 
@@ -359,7 +354,7 @@
     split.hidden = !groups.changed.n && !groups.same.n;
     if (split.hidden) return;
     const part = (group) => (group.n ? `<b>${pct((100 * group.lost) / group.n)}</b> of ${group.n.toLocaleString()}` : "—");
-    split.innerHTML = `<span>satellite changed: ${part(groups.changed)} lost a ping · same satellite: ${part(groups.same)} · since ${hourClock(bursts[0].t)}</span>`;
+    split.innerHTML = `<span>Satellite changed: ${part(groups.changed)} lost a ping, same satellite: ${part(groups.same)}, since ${hourClock(bursts[0].t)}</span>`;
   };
 
   const drawStats = () => {
@@ -371,7 +366,7 @@
     }
     const stats = byId("handover-stats");
     stats.textContent = bursts
-      ? `${bursts.toLocaleString()} handovers · ${pct((100 * withLoss) / bursts)} lost a ping · ${lostPings.toLocaleString()} pings lost`
+      ? `${bursts.toLocaleString()} handovers, ${pct((100 * withLoss) / bursts)} lost a ping, ${lostPings.toLocaleString()} pings lost`
       : "—";
   };
 
@@ -413,7 +408,7 @@
   };
 
   const pollBursts = async () => {
-    if (document.hidden) return;
+    if (!shared.isOnShow("diagnostics")) return;
     try {
       const [payload, serving, live] = await Promise.all([
         fetchJson("/handovers?range=1m"),
@@ -455,9 +450,11 @@
   byId("burst-next").addEventListener("click", () => step(1));
   window.addEventListener("houston:diag-range", (event) => setRange(event.detail.spanMs));
   window.addEventListener("resize", redraw);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) loadBursts();
-  });
+  const catchUp = () => {
+    if (shared.isOnShow("diagnostics")) loadBursts();
+  };
+  document.addEventListener("visibilitychange", catchUp);
+  window.addEventListener("houston:page", catchUp);
 
   state.spanMs = Number(document.body.dataset.rangeMs) || state.spanMs;
   loadRollups();

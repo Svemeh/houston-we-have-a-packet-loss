@@ -130,7 +130,7 @@
       text = `last 60 s: loss in ${earlier.map((key) => `${SEGMENTS[key].label} (${counts[key]} s)`).join(", ")}`;
       tone = "is-recent";
     }
-    return { recent, counts, full, states, text, tone };
+    return { recent, counts, full, states, down, earlier, text, tone };
   };
 
   window.houstonSegments = {

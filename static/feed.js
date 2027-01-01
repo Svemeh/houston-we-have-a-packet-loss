@@ -12,6 +12,8 @@
   const SERVING_STALE_MS = 45000; // three slots without a result
   const WGS84_A_KM = 6378.137;
   const WGS84_E2 = 0.00669437999014;
+  const WGS84_B_KM = WGS84_A_KM * Math.sqrt(1 - WGS84_E2);
+  const WGS84_EP2 = WGS84_E2 / (1 - WGS84_E2);
   const DEG = Math.PI / 180;
 
   const shared = (window.houstonSky = window.houstonSky || {});
@@ -60,17 +62,18 @@
         origin[2] + cLat * n + sLat * u,
       ];
     },
-    // Bowring's method; well under a metre at LEO heights.
-    ecefToGeodetic(x, y, z) {
-      const a = WGS84_A_KM, b = a * Math.sqrt(1 - WGS84_E2), ep2 = (a * a - b * b) / (b * b);
-      const p = Math.hypot(x, y), theta = Math.atan2(z * a, p * b);
-      const lat = Math.atan2(z + ep2 * b * Math.sin(theta) ** 3, p - WGS84_E2 * a * Math.cos(theta) ** 3);
-      const n = a / Math.sqrt(1 - WGS84_E2 * Math.sin(lat) ** 2);
-      return { lat: lat / DEG, lon: Math.atan2(y, x) / DEG, height: p / Math.cos(lat) - n };
+    // What is straight up at a place in space, as a unit vector, and how high it is above the ellipsoid. Bowring's method;
+    // well under a metre at LEO heights. Only plain sums, because the globe does this for every satellite.
+    aboveGround(x, y, z) {
+      const a = WGS84_A_KM, b = WGS84_B_KM, p = Math.sqrt(x * x + y * y);
+      const za = z * a, pb = p * b, side = Math.sqrt(za * za + pb * pb), sine = za / side, cosine = pb / side;
+      const rise = z + WGS84_EP2 * b * sine * sine * sine, run = p - WGS84_E2 * a * cosine * cosine * cosine;
+      const slope = Math.sqrt(rise * rise + run * run), sinLat = rise / slope, cosLat = run / slope;
+      return { up: [(cosLat * x) / p, (cosLat * y) / p, sinLat], height: p / cosLat - a / Math.sqrt(1 - WGS84_E2 * sinLat * sinLat) };
     },
     // Height above the ellipsoid of a satellite seen at az/el/range.
     heightOf(location, object) {
-      return shared.geo.ecefToGeodetic(...shared.geo.lookToEcef(location, object.az, object.el, object.range_km)).height;
+      return shared.geo.aboveGround(...shared.geo.lookToEcef(location, object.az, object.el, object.range_km)).height;
     },
   };
 
@@ -92,22 +95,30 @@
     }
   };
 
-  shared.liveStream = (url, attach, onResume) => {
+  // isOnShow tells whether someone can see a page, or any page when none is named. pages.js publishes which one is up.
+  shared.isOnShow = (page) => !document.hidden && (!page || shared.page === page);
+
+  // liveStream is open only while its page is on show: a browser allows six connections to Houston in total.
+  shared.liveStream = (url, attach, onResume, page) => {
     let source = null;
-    const open = () => {
-      source = new EventSource(url);
-      attach(source);
-    };
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        if (source) source.close();
+    const sync = () => {
+      const wanted = shared.isOnShow(page), opens = wanted && !source;
+      if (!wanted && source) {
+        source.close();
         source = null;
-      } else if (!source) {
-        open();
-        if (onResume) onResume();
       }
-    });
-    if (!document.hidden) open();
+      if (opens) {
+        source = new EventSource(url);
+        attach(source);
+      }
+      return opens;
+    };
+    const resync = () => {
+      if (sync() && onResume) onResume();
+    };
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("houston:page", resync);
+    sync();
   };
 
   shared.liveStream(SKY_EVENTS_URL, (stream) => {

@@ -12,7 +12,8 @@
   const PANEL_HALF_LENGTH = 0.2;
   const PANEL_HEIGHT = 0.1; // above the ground, for the shadow
   const PANEL_THICKNESS = 0.012;
-  const PANEL_COLOURS = { face: "#aeb6bf", back: "#7b848e", edge: "#555e69", shadow: "rgba(0, 0, 0, 0.55)" };
+  const PANEL_COLOURS = { face: "#a9bdd1", back: "#74879b", edge: "#4d5f73", shadow: "rgba(0, 0, 0, 0.55)" };
+  const COMPASS_FONT_PX = 14;
   const TO_RADIANS = Math.PI / 180;
   const COMPASS = [
     { label: "N", azimuth: 0 },
@@ -29,14 +30,14 @@
   const readVariable = (name, fallback) =>
     getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
   const theme = {
-    label: readVariable("--label", "#8a97a6"),
-    labelDim: readVariable("--label-dim", "#586675"),
-    alarm: readVariable("--alarm", "#e5533d"),
-    mono: readVariable("--mono", "monospace"),
+    label: readVariable("--label", "#a3b7cc"),
+    labelDim: readVariable("--label-dim", "#7389a1"),
+    alarm: readVariable("--alarm", "#ff6a5b"),
+    type: readVariable("--type", "sans-serif"),
   };
   const DOT_COLOURS = {
-    unmapped: "#434b55",
-    clear: "#eef2f6",
+    unmapped: "#33475f",
+    clear: "#dff1ff",
     obstructed: theme.alarm,
   };
 
@@ -144,8 +145,8 @@
     drawing.translate(centreX, centreY);
     drawing.scale(1, Math.max(Math.sin(tilt), 0.05));
     const ground = drawing.createRadialGradient(0, 0, 0, 0, 0, radius * 1.1);
-    ground.addColorStop(0, "rgba(255, 255, 255, 0.07)");
-    ground.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ground.addColorStop(0, "rgba(146, 209, 255, 0.1)");
+    ground.addColorStop(1, "rgba(146, 209, 255, 0)");
     drawing.fillStyle = ground;
     drawing.beginPath();
     drawing.arc(0, 0, radius * 1.1, 0, Math.PI * 2);
@@ -153,7 +154,7 @@
     drawing.restore();
 
     // Compass ticks on the ground, a long tick every 45°.
-    drawing.strokeStyle = theme.label;
+    drawing.strokeStyle = theme.labelDim;
     drawing.lineWidth = 1.2;
     drawing.beginPath();
     for (let azimuth = 0; azimuth < 360; azimuth += 5) {
@@ -167,7 +168,7 @@
     }
     drawing.stroke();
     drawing.fillStyle = theme.label;
-    drawing.font = `600 13px ${theme.mono}`;
+    drawing.font = `500 ${COMPASS_FONT_PX}px ${theme.type}`;
     drawing.textAlign = "center";
     drawing.textBaseline = "middle";
     for (const point of COMPASS) {

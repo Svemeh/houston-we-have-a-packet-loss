@@ -1,33 +1,34 @@
 (() => {
   "use strict";
 
-  // How each link state is presented in the alarm strip.
+  // How each link state reads in the hero.
   const LINK_STATE_DISPLAY = {
-    ONLINE: { className: "state-nominal", message: "ALL SYSTEMS NOMINAL", subtext: "" },
-    DEGRADED: { className: "state-caution", message: "PACKET LOSS DETECTED", subtext: "caution" },
-    OBSTRUCTED: { className: "state-alarm", message: "LINE OF SIGHT OBSTRUCTED", subtext: "off-nominal" },
-    "NO SIGNAL": { className: "state-alarm", message: "SIGNAL LOST — REACQUIRING", subtext: "off-nominal" },
-    OFFLINE: { className: "state-alarm", message: "TELEMETRY LINK DOWN", subtext: "no contact" },
+    ONLINE: { tone: "is-nominal", message: "All systems nominal" },
+    DEGRADED: { tone: "is-caution", message: "Houston, we have a packet loss" },
+    OBSTRUCTED: { tone: "is-alarm", message: "Line of sight obstructed" },
+    "NO SIGNAL": { tone: "is-alarm", message: "Signal lost, reacquiring" },
+    OFFLINE: { tone: "is-alarm", message: "Telemetry link down" },
   };
 
+  const { painter, liveStream, isOnShow } = window.houstonSky;
   const byId = elementId => document.getElementById(elementId);
   // The tile set is chosen in index.html; a readout whose tile isn't there is
   // simply not shown, rather than throwing on every sample.
   const setText = (elementId, text) => {
     const element = byId(elementId);
-    if (element) element.textContent = text;
+    if (element && element.textContent !== String(text)) element.textContent = text;
   };
   const setClassName = (elementId, className) => {
     const element = byId(elementId);
     if (element) element.className = className;
   };
-  const alarmStrip = byId("alarm-strip");
+  const linkStatus = byId("link-status");
   const alarmMessage = byId("alarm-message");
-  const alarmSubtext = byId("alarm-subtext");
   const connectionIndicator = byId("connection-status");
   const connectionText = byId("connection-text");
 
-  const traceFillOpacity = 0.03; // Opacity of fill under line in the live charts
+  const TRACE_FILL_OPACITY = 0.1;
+  const TRACE_WIDTH_PX = 1.5;
 
   const formatNumber = (value, decimals = 1) =>
     value == null || isNaN(value) ? "—" : Number(value).toFixed(decimals);
@@ -45,12 +46,27 @@
     return `${String(days).padStart(3, "0")}:${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
   }
 
-  function setLinkState(linkState) {
-    const display = LINK_STATE_DISPLAY[linkState] || LINK_STATE_DISPLAY["OFFLINE"];
-    alarmStrip.className = "alarm-strip " + display.className;
-    alarmMessage.textContent = display.message;
-    alarmSubtext.textContent = display.subtext;
+  let currentLinkState = null;
+  let pathIsBroken = false;
+
+  // The dish can call itself online while a hop is losing packets, so a broken path counts as packet loss.
+  function showStatus() {
+    if (!currentLinkState) return;
+    const state = currentLinkState === "ONLINE" && pathIsBroken ? "DEGRADED" : currentLinkState;
+    const display = LINK_STATE_DISPLAY[state] || LINK_STATE_DISPLAY.OFFLINE;
+    linkStatus.className = "status " + (pathIsBroken ? "is-alarm" : display.tone);
+    if (alarmMessage.textContent !== display.message) alarmMessage.textContent = display.message;
   }
+
+  function setLinkState(linkState) {
+    currentLinkState = linkState;
+    showStatus();
+  }
+
+  window.addEventListener("houston:path", event => {
+    pathIsBroken = event.detail.tone === "is-lost";
+    showStatus();
+  });
 
   // ---- Time ranges -------------------------------------------------------
   // `spanMs: null` means everything in the log. For that case the window start
@@ -108,44 +124,71 @@
     return `rgba(${(rgbInt >> 16) & 255},${(rgbInt >> 8) & 255},${rgbInt & 255},${alpha})`;
   }
 
-  // Pick a gridline step that respects the scope's ideal step (minimum) but
-  // scales up through nice human-readable values so we never crowd the axis
-  // with more than ~6 divisions.
-  const GRID_STEP_CASCADE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
-  const MAX_GRID_DIVISIONS = 6;
-  function pickGridStep(axisTop, minimumStep) {
-    for (const candidateStep of GRID_STEP_CASCADE) {
-      if (candidateStep >= minimumStep && axisTop / candidateStep <= MAX_GRID_DIVISIONS) {
-        return candidateStep;
-      }
+  // Axis tops and gridlines land on round numbers, at most MAX_GRID_DIVISIONS apart.
+  const GRID_STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000];
+  const MAX_GRID_DIVISIONS = 4;
+  function pickAxis(peakValue, minimumTop, maximumTop) {
+    const wanted = Math.min(maximumTop || Infinity, Math.max(minimumTop, peakValue * AXIS_HEADROOM));
+    const step = GRID_STEPS.find(candidate => wanted / candidate <= MAX_GRID_DIVISIONS) || Math.ceil(wanted / MAX_GRID_DIVISIONS);
+    return { top: Math.ceil(wanted / step) * step, step };
+  }
+
+  const SECOND_MS = 1000;
+  const MINUTE_MS = 60 * SECOND_MS;
+  const HOUR_MS = 60 * MINUTE_MS;
+  const DAY_MS = 24 * HOUR_MS;
+  const TIME_STEPS_MS = [
+    15 * SECOND_MS, 30 * SECOND_MS, MINUTE_MS, 2 * MINUTE_MS, 5 * MINUTE_MS, 10 * MINUTE_MS, 15 * MINUTE_MS, 30 * MINUTE_MS,
+    HOUR_MS, 2 * HOUR_MS, 3 * HOUR_MS, 6 * HOUR_MS, 12 * HOUR_MS, DAY_MS, 2 * DAY_MS, 7 * DAY_MS, 14 * DAY_MS, 28 * DAY_MS,
+  ];
+  const TIME_LABEL_SPACING_PX = 92;
+
+  // Clock times along the bottom axis, on round local times.
+  function timeTicks(windowStartMs, windowSpanMs, plotWidth) {
+    const step = TIME_STEPS_MS.find(candidate => (candidate / windowSpanMs) * plotWidth >= TIME_LABEL_SPACING_PX) || TIME_STEPS_MS[TIME_STEPS_MS.length - 1];
+    const zoneMs = new Date(windowStartMs).getTimezoneOffset() * MINUTE_MS;
+    const ticks = [];
+    for (let time = Math.ceil((windowStartMs - zoneMs) / step) * step + zoneMs; time <= windowStartMs + windowSpanMs; time += step) {
+      const date = new Date(time);
+      const pad = number => String(number).padStart(2, "0");
+      const label = step >= DAY_MS
+        ? date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+        : `${pad(date.getHours())}:${pad(date.getMinutes())}${step < MINUTE_MS ? `:${pad(date.getSeconds())}` : ""}`;
+      ticks.push({ time, label });
     }
-    return GRID_STEP_CASCADE[GRID_STEP_CASCADE.length - 1];
+    return ticks;
   }
 
   // ---- Scope (one strip chart) -------------------------------------------
-  const PLOT_TOP_PADDING_PX = 12; // room above the plot for the top axis label
-  const PLOT_BOTTOM_PADDING_PX = 14; // room under the plot for axis labels
-  const AXIS_HEADROOM = 1.25; // top of scale sits 25% above the peak
+  const PLOT_LEFT_PADDING_PX = 34; // room for the value axis
+  const PLOT_TOP_PADDING_PX = 8;
+  const PLOT_RIGHT_PADDING_PX = 6; // room for the newest dot
+  const PLOT_BOTTOM_PADDING_PX = 22; // room for the clock times
+  const AXIS_HEADROOM = 1.1; // top of scale sits at least 10% above the peak
+  const AXIS_FONT_PX = 11.5;
   const HOVER_SNAP_PX = 8; // how close the cursor must be to snap to a point
-  const LEADING_DOT_RADIUS_PX = 2.6;
-  const HOVER_DOT_RADIUS_PX = 3.2;
-  const HOVER_RING_RADIUS_PX = 5.5;
+  const LEADING_DOT_RADIUS_PX = 3.5;
+  const HOVER_DOT_RADIUS_PX = 4;
+  const DOT_RING_PX = 2;
+  const REPAINT_INTERVAL_MS = 1000; // without new samples
 
-  const amber = getCssVar("--amber").trim();
-  const CROSSHAIR_LINE_COLOR = withAlpha(amber, 0.35);
-  const CROSSHAIR_RING_COLOR = withAlpha(amber, 0.45);
+  // One hovered moment, shared, so every chart shows the same second.
+  let hoverTimeMs = null;
+  function setHoverTime(timeMs) {
+    hoverTimeMs = timeMs;
+    scopes.forEach(scope => scope.redraw());
+  }
 
   function createScope(config) {
     const canvas = byId(config.canvasId);
     const canvasCtx = canvas.getContext("2d");
-    const rangeLabelEl = byId(config.rangeLabelId);
     // Each point is {time: Date, value: number}. Chronological order is
     // preserved by construction (the hub is single-writer server-side, history
     // arrives sorted, live samples arrive newest-last).
     let points = [];
-    let hoveredIndex = -1;
     let widthPx = 0;
     let heightPx = 0;
+    let drawnAtMs = 0;
     // Each scope tracks its own threshold: dish and ping history arrive from
     // separate requests and may be bucketed differently.
     let gapThresholdMs = MIN_GAP_THRESHOLD_MS;
@@ -156,17 +199,22 @@
     const hoverBadge = document.createElement("div");
     hoverBadge.className = "hover-badge";
     canvas.parentElement.appendChild(hoverBadge);
-    hoverBadge.style.setProperty("--badge-fg", getCssVar(config.colorVar).trim());
 
-    function resizeCanvas() {
-      const pixelRatio = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      widthPx = rect.width;
-      heightPx = rect.height;
-      canvas.width = Math.round(widthPx * pixelRatio);
-      canvas.height = Math.round(heightPx * pixelRatio);
-      canvasCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    const plotWidth = () => Math.max(1, widthPx - PLOT_LEFT_PADDING_PX - PLOT_RIGHT_PADDING_PX);
+
+    const redraw = painter(canvas, ({ width, height }) => {
+      widthPx = width;
+      heightPx = height;
+      drawnAtMs = Date.now();
       draw();
+      updateHoverBadge();
+    });
+
+    // Runs every second: lets go of old points, also while the chart is out of
+    // view, and keeps "now" at the right edge when no samples come in.
+    function advance() {
+      dropPointsBefore(viewWindowStartMs(Date.now()));
+      if (Date.now() - drawnAtMs >= REPAINT_INTERVAL_MS) redraw();
     }
 
     // Drop points that have scrolled off the left edge. Slicing once beats
@@ -183,27 +231,18 @@
         if (firstVisibleIndex > 0) firstVisibleIndex--;
         if (firstVisibleIndex > 0) {
           points = points.slice(firstVisibleIndex);
-          hoveredIndex -= firstVisibleIndex;
         }
       }
       if (points.length > MAX_POINTS_PER_SCOPE) {
-        const excess = points.length - MAX_POINTS_PER_SCOPE;
-        points = points.slice(excess);
-        hoveredIndex -= excess;
+        points = points.slice(points.length - MAX_POINTS_PER_SCOPE);
       }
-      if (hoveredIndex < 0) hoveredIndex = -1;
     }
 
     function draw() {
-      canvasCtx.clearRect(0, 0, widthPx, heightPx);
-      if (!widthPx) return;
-
       const nowMs = Date.now();
       const windowStartMs = viewWindowStartMs(nowMs);
       const windowSpanMs = Math.max(1, nowMs - windowStartMs);
-      const xForTime = timeMs => (widthPx * (timeMs - windowStartMs)) / windowSpanMs;
-
-      dropPointsBefore(windowStartMs);
+      const xForTime = timeMs => PLOT_LEFT_PADDING_PX + (plotWidth() * (timeMs - windowStartMs)) / windowSpanMs;
 
       // Peak over visible samples only — a spike from the far end of the
       // window shouldn't dictate the scale after it scrolls off.
@@ -214,36 +253,35 @@
         visiblePointCount++;
         if (point.value > peakValue) peakValue = point.value;
       }
-      const axisTop = Math.min(
-        config.maxAxisTop || Infinity,
-        Math.max(
-          config.minAxisTop,
-          Math.ceil((Math.max(peakValue, 0) * AXIS_HEADROOM) / config.axisRounding) * config.axisRounding,
-        ),
-      );
-      rangeLabelEl.textContent = visiblePointCount
-        ? `0–${axisTop} ${config.unit} · ${viewWindow.selectedRange.label}`
-        : `${viewWindow.selectedRange.label} span`;
+      const { top: axisTop, step: gridStep } = pickAxis(peakValue, config.minAxisTop, config.maxAxisTop);
+      setText(config.rangeLabelId, !visiblePointCount ? "nothing logged" : peakValue === 0 && config.zeroText ? config.zeroText : `peak ${formatValue(peakValue)}`);
       const plotHeight = heightPx - PLOT_TOP_PADDING_PX - PLOT_BOTTOM_PADDING_PX;
       const plotBottom = PLOT_TOP_PADDING_PX + plotHeight;
+      const plotRight = widthPx - PLOT_RIGHT_PADDING_PX;
       const traceColor = getCssVar(config.colorVar).trim();
+      const surfaceColor = getCssVar("--surface").trim();
       const yForValue = value => PLOT_TOP_PADDING_PX + plotHeight * (1 - Math.min(value, axisTop) / axisTop);
 
-      // Grid
       canvasCtx.strokeStyle = getCssVar("--grid");
       canvasCtx.lineWidth = 1;
-      canvasCtx.font = "10px " + getCssVar("--mono").trim();
+      canvasCtx.font = `${AXIS_FONT_PX}px ${getCssVar("--type").trim()}`;
       canvasCtx.fillStyle = getCssVar("--label-dim");
-      const gridStep = config.minGridStep ? pickGridStep(axisTop, config.minGridStep) : axisTop / 4;
-      const gridDivisions = Math.max(1, Math.round(axisTop / gridStep));
-      for (let division = 0; division <= gridDivisions; division++) {
-        const gridLineY = Math.round(PLOT_TOP_PADDING_PX + (plotHeight * division) / gridDivisions) + 0.5;
+      canvasCtx.textAlign = "right";
+      canvasCtx.textBaseline = "middle";
+      for (let gridValue = 0; gridValue <= axisTop; gridValue += gridStep) {
+        const gridLineY = Math.round(yForValue(gridValue)) + 0.5;
         canvasCtx.beginPath();
-        canvasCtx.moveTo(0, gridLineY);
-        canvasCtx.lineTo(widthPx, gridLineY);
+        canvasCtx.moveTo(PLOT_LEFT_PADDING_PX, gridLineY);
+        canvasCtx.lineTo(plotRight, gridLineY);
         canvasCtx.stroke();
-        const gridValue = Math.round(axisTop - division * gridStep);
-        canvasCtx.fillText(String(gridValue), 2, gridLineY - 3);
+        canvasCtx.fillText(String(gridValue), PLOT_LEFT_PADDING_PX - 8, gridLineY);
+      }
+      canvasCtx.textBaseline = "alphabetic";
+      for (const tick of timeTicks(windowStartMs, windowSpanMs, plotWidth())) {
+        const tickX = xForTime(tick.time), halfLabel = canvasCtx.measureText(tick.label).width / 2;
+        if (tickX - halfLabel < PLOT_LEFT_PADDING_PX || tickX + halfLabel > widthPx) continue;
+        canvasCtx.textAlign = "center";
+        canvasCtx.fillText(tick.label, tickX, heightPx - 5);
       }
       if (visiblePointCount < 1) return;
 
@@ -274,7 +312,7 @@
         }
         canvasCtx.lineTo(xForTime(segment[segment.length - 1].time), plotBottom);
         canvasCtx.closePath();
-        canvasCtx.fillStyle = withAlpha(traceColor, traceFillOpacity);
+        canvasCtx.fillStyle = withAlpha(traceColor, TRACE_FILL_OPACITY);
         canvasCtx.fill();
         // Trace
         canvasCtx.beginPath();
@@ -284,60 +322,40 @@
           pointIndex ? canvasCtx.lineTo(pointX, pointY) : canvasCtx.moveTo(pointX, pointY);
         }
         canvasCtx.strokeStyle = traceColor;
-        canvasCtx.lineWidth = 1;
+        canvasCtx.lineWidth = TRACE_WIDTH_PX;
         canvasCtx.lineJoin = "round";
         canvasCtx.stroke();
       }
 
-      // Leading dot on the most recent visible sample
-      const newestPoint = points[points.length - 1];
-      if (newestPoint && newestPoint.time >= windowStartMs) {
-        const dotX = xForTime(newestPoint.time);
-        const dotY = yForValue(newestPoint.value);
+      const drawDot = (point, radius) => {
         canvasCtx.beginPath();
-        canvasCtx.arc(dotX, dotY, LEADING_DOT_RADIUS_PX, 0, Math.PI * 2);
+        canvasCtx.arc(xForTime(point.time), yForValue(point.value), radius + DOT_RING_PX, 0, Math.PI * 2);
+        canvasCtx.fillStyle = surfaceColor;
+        canvasCtx.fill();
+        canvasCtx.beginPath();
+        canvasCtx.arc(xForTime(point.time), yForValue(point.value), radius, 0, Math.PI * 2);
         canvasCtx.fillStyle = traceColor;
         canvasCtx.fill();
-      }
+      };
+      const newestPoint = points[points.length - 1];
+      if (newestPoint && newestPoint.time >= windowStartMs) drawDot(newestPoint, LEADING_DOT_RADIUS_PX);
 
-      // Hover crosshair
-      if (hoveredIndex >= 0 && hoveredIndex < points.length) {
-        const hoveredPoint = points[hoveredIndex];
-        if (hoveredPoint.time >= windowStartMs) {
-          const crosshairX = xForTime(hoveredPoint.time);
-          const crosshairY = yForValue(hoveredPoint.value);
-          canvasCtx.strokeStyle = CROSSHAIR_LINE_COLOR;
-          canvasCtx.lineWidth = 1;
-          canvasCtx.beginPath();
-          canvasCtx.moveTo(Math.round(crosshairX) + 0.5, 0);
-          canvasCtx.lineTo(Math.round(crosshairX) + 0.5, plotBottom);
-          canvasCtx.stroke();
-          canvasCtx.beginPath();
-          canvasCtx.arc(crosshairX, crosshairY, HOVER_DOT_RADIUS_PX, 0, Math.PI * 2);
-          canvasCtx.fillStyle = traceColor;
-          canvasCtx.fill();
-          canvasCtx.beginPath();
-          canvasCtx.arc(crosshairX, crosshairY, HOVER_RING_RADIUS_PX, 0, Math.PI * 2);
-          canvasCtx.strokeStyle = CROSSHAIR_RING_COLOR;
-          canvasCtx.lineWidth = 1;
-          canvasCtx.stroke();
-        }
+      const hoveredPoint = points[hoveredIndex()];
+      if (hoveredPoint && hoveredPoint.time >= windowStartMs) {
+        const crosshairX = Math.round(xForTime(hoveredPoint.time)) + 0.5;
+        canvasCtx.strokeStyle = getCssVar("--crosshair");
+        canvasCtx.lineWidth = 1;
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(crosshairX, PLOT_TOP_PADDING_PX);
+        canvasCtx.lineTo(crosshairX, plotBottom);
+        canvasCtx.stroke();
+        drawDot(hoveredPoint, HOVER_DOT_RADIUS_PX);
       }
     }
 
-    // addPointSilently appends without redrawing. Used when loading a range so
-    // we can insert a couple thousand points without repainting once per point.
-    // Caller must invoke draw() when the batch is done.
-    function addPointSilently(time, value) {
-      points.push({ time, value });
-    }
     function addPoint(time, value) {
-      addPointSilently(time, value);
-      if (hoveredIndex >= 0 && lastMouseX !== null) {
-        hoveredIndex = nearestPointIndexAtX(lastMouseX);
-      }
-      draw();
-      if (hoveredIndex >= 0) updateHoverBadge();
+      points.push({ time, value });
+      redraw();
     }
     // Trace-breaking threshold follows the server's bucket width, with slack
     // for jitter and the occasional dropped sample.
@@ -346,51 +364,43 @@
     }
     function clearPoints() {
       points = [];
-      hoveredIndex = -1;
-      hoverBadge.classList.remove("is-visible");
+      redraw();
     }
 
-    // Binary search for the sample closest in TIME to the pixel x. Then
-    // gate on pixel distance so hovering in the middle of a big gap doesn't
-    // snap onto a distant sample from the far side of the gap.
-    function nearestPointIndexAtX(pixelX) {
-      if (points.length < 1) return -1;
+    // Binary search for the sample closest to the hovered time. Gated on pixel
+    // distance, so hovering inside a gap doesn't snap to its far side.
+    function hoveredIndex() {
+      if (hoverTimeMs === null || points.length < 1) return -1;
       const nowMs = Date.now();
       const windowStartMs = viewWindowStartMs(nowMs);
       const windowSpanMs = Math.max(1, nowMs - windowStartMs);
-      const targetTimeMs = windowStartMs + (pixelX / widthPx) * windowSpanMs;
 
       let low = 0;
       let high = points.length - 1;
       while (low < high) {
         const middle = (low + high) >> 1;
-        if (points[middle].time < targetTimeMs) low = middle + 1;
+        if (points[middle].time < hoverTimeMs) low = middle + 1;
         else high = middle;
       }
       let nearestIndex = low;
-      if (low > 0 && Math.abs(points[low - 1].time - targetTimeMs) < Math.abs(points[low].time - targetTimeMs)) {
+      if (low > 0 && Math.abs(points[low - 1].time - hoverTimeMs) < Math.abs(points[low].time - hoverTimeMs)) {
         nearestIndex = low - 1;
       }
       if (points[nearestIndex].time < windowStartMs) return -1;
-      // Snap only if the cursor is within HOVER_SNAP_PX of the nearest sample.
-      const pointX = (widthPx * (points[nearestIndex].time - windowStartMs)) / windowSpanMs;
-      if (Math.abs(pointX - pixelX) > HOVER_SNAP_PX) return -1;
-      return nearestIndex;
+      const distancePx = (Math.abs(points[nearestIndex].time - hoverTimeMs) / windowSpanMs) * plotWidth();
+      return distancePx > HOVER_SNAP_PX ? -1 : nearestIndex;
     }
 
     function updateHoverBadge() {
-      if (hoveredIndex < 0 || hoveredIndex >= points.length) {
+      const hoveredPoint = points[hoveredIndex()];
+      if (!hoveredPoint) {
         hoverBadge.classList.remove("is-visible");
         return;
       }
-      const hoveredPoint = points[hoveredIndex];
       const nowMs = Date.now();
       const windowStartMs = viewWindowStartMs(nowMs);
       const windowSpanMs = Math.max(1, nowMs - windowStartMs);
-      const pointX = (widthPx * (hoveredPoint.time - windowStartMs)) / windowSpanMs;
-
-      hoverBadge.style.left = canvas.offsetLeft + pointX + "px";
-      hoverBadge.style.top = canvas.offsetTop + "px";
+      const pointX = PLOT_LEFT_PADDING_PX + (plotWidth() * (hoveredPoint.time - windowStartMs)) / windowSpanMs;
 
       const pointTime = hoveredPoint.time;
 
@@ -403,33 +413,29 @@
       const seconds = String(pointTime.getSeconds()).padStart(2, "0");
       const timeLabel = `${hours}:${minutes}:${seconds}`;
 
-      hoverBadge.innerHTML = `${formatValue(hoveredPoint.value)}` + `<span class="hover-badge-time">${dateLabel} - ${timeLabel}</span>`;
+      hoverBadge.innerHTML = `${formatValue(hoveredPoint.value)}` + `<span class="hover-badge-time">${dateLabel}, ${timeLabel}</span>`;
       hoverBadge.classList.add("is-visible");
+      const halfBadge = hoverBadge.offsetWidth / 2;
+      const badgeX = Math.min(Math.max(pointX, halfBadge), widthPx - halfBadge);
+      hoverBadge.style.left = canvas.offsetLeft + badgeX + "px";
+      hoverBadge.style.top = canvas.offsetTop + "px";
     }
 
-    let lastMouseX = null;
-    canvas.addEventListener("mousemove", event => {
-      const rect = canvas.getBoundingClientRect();
-      lastMouseX = event.clientX - rect.left;
-      const newHoveredIndex = nearestPointIndexAtX(lastMouseX);
-      if (newHoveredIndex !== hoveredIndex) {
-        hoveredIndex = newHoveredIndex;
-        draw();
-      }
-      updateHoverBadge();
-    });
-    canvas.addEventListener("mouseleave", () => {
-      lastMouseX = null;
-      hoveredIndex = -1;
-      hoverBadge.classList.remove("is-visible");
-      draw();
-    });
+    const hoverFromPointer = event => {
+      const nowMs = Date.now();
+      const windowStartMs = viewWindowStartMs(nowMs);
+      const plotX = event.clientX - canvas.getBoundingClientRect().left - PLOT_LEFT_PADDING_PX;
+      setHoverTime(windowStartMs + (plotX / plotWidth()) * (nowMs - windowStartMs));
+    };
+    canvas.addEventListener("pointermove", hoverFromPointer);
+    canvas.addEventListener("pointerdown", hoverFromPointer);
+    for (const kind of ["pointerleave", "pointercancel"]) canvas.addEventListener(kind, () => setHoverTime(null));
 
-    return { resizeCanvas, draw, addPoint, addPointSilently, clearPoints, setBucketWidth };
+    return { redraw, advance, addPoint, clearPoints, setBucketWidth };
   }
 
   const formatMs = value => `${Math.round(value)} ms`;
-  const formatPercent = value => `${value.toFixed(2)} %`;
+  const formatPercent = value => `${value.toFixed(value < 10 ? 2 : 0)} %`;
   const formatMbps = value => `${value.toFixed(1)} Mbps`;
   const formatWatts = value => `${Math.round(value)} W`;
 
@@ -438,7 +444,6 @@
     rangeLabelId: "chart-range-latency",
     unit: "ms",
     minAxisTop: 20,
-    axisRounding: 10,
     colorVar: "--chart-latency",
     formatValue: formatMs,
   });
@@ -446,10 +451,9 @@
     canvasId: "chart-packet-loss",
     rangeLabelId: "chart-range-packet-loss",
     unit: "%",
-    minAxisTop: 5,
+    minAxisTop: 4,
     maxAxisTop: 100,
-    axisRounding: 5,
-    minGridStep: 1,
+    zeroText: "no loss",
     colorVar: "--chart-packet-loss",
     formatValue: formatPercent,
   });
@@ -457,8 +461,7 @@
     canvasId: "chart-download",
     rangeLabelId: "chart-range-download",
     unit: "Mbps",
-    minAxisTop: 100,
-    axisRounding: 100,
+    minAxisTop: 20,
     colorVar: "--chart-download",
     formatValue: formatMbps,
   });
@@ -467,7 +470,6 @@
     rangeLabelId: "chart-range-upload",
     unit: "Mbps",
     minAxisTop: 5,
-    axisRounding: 10,
     colorVar: "--chart-upload",
     formatValue: formatMbps,
   });
@@ -475,8 +477,7 @@
     canvasId: "chart-power",
     rangeLabelId: "chart-range-power",
     unit: "W",
-    minAxisTop: 50,
-    axisRounding: 10,
+    minAxisTop: 40,
     colorVar: "--chart-power",
     formatValue: formatWatts,
   });
@@ -485,7 +486,6 @@
     rangeLabelId: "chart-range-machine-to-internet-ping",
     unit: "ms",
     minAxisTop: 20,
-    axisRounding: 10,
     colorVar: "--chart-machine-to-internet-ping",
     formatValue: formatMs,
   });
@@ -493,10 +493,9 @@
     canvasId: "chart-machine-to-internet-loss",
     rangeLabelId: "chart-range-machine-to-internet-loss",
     unit: "%",
-    minAxisTop: 5,
-    maxAxisTop: 100, // a lost ping is a 100% bucket; headroom above that is meaningless
-    axisRounding: 5,
-    minGridStep: 1,
+    minAxisTop: 4,
+    maxAxisTop: 100,
+    zeroText: "no loss", // a lost ping is a 100% bucket; headroom above that is meaningless
     colorVar: "--chart-machine-to-internet-loss",
     formatValue: formatPercent,
   });
@@ -506,10 +505,9 @@
 
   // ---- Applying samples --------------------------------------------------
   // updateReadouts sets the current-state UI (alarm strip, tiles, uptime clock).
-  // chartSample only pushes to the strip charts. Splitting the two lets a
-  // range load push thousands of points silently without doing thousands of
-  // pointless UI updates — and keeps downsampled worst-case buckets out of the
-  // readouts, which must always show the genuine latest reading.
+  // chartSample only pushes to the strip charts, which keeps downsampled
+  // worst-case buckets out of the readouts: they must always show the genuine
+  // latest reading.
   const LATENCY_HOT_MS = 100;
   const LATENCY_WARM_MS = 70;
   const DROP_HOT_PERCENT = 5;
@@ -548,9 +546,9 @@
 
     const buildingMap = sample.obstruction_source === "map" && sample.obstruction_fraction == null;
     const lineOfSight = isOffline ? ["—", ""]
-      : sample.obstructed ? ["OBSTRUCTED", "is-alarm"]
-        : buildingMap ? ["BUILDING MAP", "is-building"]
-          : ["CLEAR", "is-nominal"];
+      : sample.obstructed ? ["Obstructed", "is-alarm"]
+        : buildingMap ? ["Building the map", "is-building"]
+          : ["Clear", "is-nominal"];
     setText("line-of-sight-state", lineOfSight[0]);
     setClassName("line-of-sight", "los-state " + lineOfSight[1]);
     setText("line-of-sight-percent", isOffline ? "" : describeObstruction(sample));
@@ -558,26 +556,21 @@
     if (sample.hardware_version) setText("hardware-version", sample.hardware_version);
     if (sample.software_version) setText("software-version", sample.software_version);
     setText("uptime-clock", isOffline ? "---:--:--:--" : formatUptimeClock(sample.uptime_seconds));
+    window.dispatchEvent(new CustomEvent("houston:uptime", { detail: isOffline ? null : sample.uptime_seconds }));
     setText("last-contact", sample.timestamp
-      ? new Date(sample.timestamp).toLocaleTimeString()
-      : new Date().toLocaleTimeString());
+      ? new Date(sample.timestamp).toLocaleTimeString([], { hour12: false })
+      : new Date().toLocaleTimeString([], { hour12: false }));
   }
 
-  function chartSample(sample, silent) {
+  function chartSample(sample) {
     if (sample.link_state === "OFFLINE") return;
     const timestamp = sample.timestamp ? new Date(sample.timestamp) : new Date();
     const dropPercent = (sample.drop_rate_fraction || 0) * 100;
-    const addMethod = silent ? "addPointSilently" : "addPoint";
-    packetLossScope[addMethod](timestamp, dropPercent);
-    downloadScope[addMethod](timestamp, sample.download_mbps || 0);
-    uploadScope[addMethod](timestamp, sample.upload_mbps || 0);
-    if (sample.latency_ms > 0) latencyScope[addMethod](timestamp, sample.latency_ms);
-    if (sample.power_w > 0) powerScope[addMethod](timestamp, sample.power_w);
-  }
-
-  function applyLiveSample(sample) {
-    updateReadouts(sample);
-    chartSample(sample, false);
+    packetLossScope.addPoint(timestamp, dropPercent);
+    downloadScope.addPoint(timestamp, sample.download_mbps || 0);
+    uploadScope.addPoint(timestamp, sample.upload_mbps || 0);
+    if (sample.latency_ms > 0) latencyScope.addPoint(timestamp, sample.latency_ms);
+    if (sample.power_w > 0) powerScope.addPoint(timestamp, sample.power_w);
   }
 
   // ---- Applying pings ----------------------------------------------------
@@ -618,15 +611,14 @@
     for (const id of ["cell-machine-to-internet-ping", "cell-machine-to-internet-loss"]) setClassName(id, "cell");
   }
 
-  function chartPing(ping, silent) {
+  function chartPing(ping) {
     const bucket = toPingBucket(ping);
     if (!bucket.sent) return;
     const timestamp = new Date(bucket.timestamp);
-    const addMethod = silent ? "addPointSilently" : "addPoint";
     // A fully lost bucket has no RTT; leave the ping trace alone and let the
     // loss chart carry it.
-    if (bucket.lost < bucket.sent && bucket.rtt_ms > 0) machineToInternetPingScope[addMethod](timestamp, bucket.rtt_ms);
-    machineToInternetLossScope[addMethod](timestamp, (bucket.lost / bucket.sent) * 100);
+    if (bucket.lost < bucket.sent && bucket.rtt_ms > 0) machineToInternetPingScope.addPoint(timestamp, bucket.rtt_ms);
+    machineToInternetLossScope.addPoint(timestamp, (bucket.lost / bucket.sent) * 100);
   }
 
   // ---- Range selector ----------------------------------------------------
@@ -701,16 +693,15 @@
           scope.clearPoints();
           scope.setBucketWidth(dishPayload.bucket_width_ms);
         });
-        for (const sample of dishPayload.samples) chartSample(sample, true);
+        dishPayload.samples.forEach(chartSample);
       }
       if (pingPayload) {
         machineToInternetScopes.forEach(scope => {
           scope.clearPoints();
           scope.setBucketWidth(pingPayload.bucket_width_ms);
         });
-        for (const bucket of pingPayload.samples) chartPing(bucket, true);
+        pingPayload.samples.forEach(chartPing);
       }
-      scopes.forEach(scope => scope.draw());
     } finally {
       if (loadToken === latestRangeLoadToken) rangeBarEl.classList.remove("is-loading");
     }
@@ -726,18 +717,21 @@
     { id: "latency", label: "Latency" },
     { id: "outage", label: "Dish" },
   ];
+  // The part of the hero's path each kind of incident points at.
+  const INCIDENT_HOPS = { local: ["lan", "dish"], upstream: ["space", "beyond"], cloudflare: ["beyond"], outage: ["space"] };
+  const INCIDENT_DAY_HOURS = 24;
   const INCIDENT_LOSS_TEXT = {
     local: {
-      summary: "Router or dish stopped answering",
+      summary: "Lost at the router or dish",
       detail: "Your router or dish stopped answering too, so the problem is likely on your side of the dish.",
     },
     upstream: {
-      summary: "Internet lost, router and dish still answering",
+      summary: "Lost past the dish",
       detail:
         "Packets to both Cloudflare and Google were lost while your router and dish still answered, so the loss is likely between the dish and the internet.",
     },
     cloudflare: {
-      summary: "Cloudflare lost, Google fine",
+      summary: "Lost to Cloudflare only",
       detail: "Only the Cloudflare (1.1.1.1) path lost packets and Google (8.8.8.8) was fine, so it is likely not your Starlink link.",
     },
   };
@@ -758,6 +752,7 @@
     INHIBIT_RF: "Dish radio was switched off",
   };
   const MAX_RENDERED_INCIDENTS = 200;
+  const INCIDENT_FADE_MS = 300; // the first time the list comes in
   // 24-hour, so the column stays one line whatever the locale default is.
   const INCIDENT_TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",
@@ -769,7 +764,10 @@
   const incidentListEl = byId("incident-list");
   const incidentFilterEl = byId("incident-filter");
   const incidentCountEl = byId("incident-count");
+  const incidentDayEl = byId("incident-day");
   let selectedIncidentKind = "";
+  let listedIncidents = ""; // what the list on screen was made from
+  let openIncident = null; // start time of the row showing its explanation
 
   function buildIncidentFilter() {
     for (const kind of INCIDENT_KINDS) {
@@ -778,6 +776,7 @@
       button.className = "range-button";
       button.dataset.id = kind.id;
       button.textContent = kind.label;
+      if (kind.id) button.insertAdjacentHTML("afterbegin", `<i class="incident-dot is-${kind.id}"></i>`);
       button.addEventListener("click", () => {
         selectedIncidentKind = kind.id;
         markActiveIncidentKind();
@@ -803,7 +802,7 @@
       return text ? text.summary : "Packets lost";
     }
     if (incident.kind === "latency") {
-      return `Latency spike, peak ${Math.round(incident.peak_rtt_ms)} ms`;
+      return `Latency spike, ${Math.round(incident.peak_rtt_ms)} ms`;
     }
     return INCIDENT_OUTAGE_TEXT[incident.cause] || `Dish dropped out (${incident.cause || "unknown"})`;
   }
@@ -812,7 +811,7 @@
     const duration = formatDuration(incident.duration_s);
     if (incident.kind === "loss") {
       const text = INCIDENT_LOSS_TEXT[incident.scope];
-      const lost = incident.lost_count ? ` ${incident.lost_count} pings lost over ${duration}.` : "";
+      const lost = incident.lost_count ? ` ${incident.lost_count} ${incident.lost_count === 1 ? "ping" : "pings"} lost over ${duration}.` : "";
       return `${text ? text.detail : "Packets were lost."}${lost}`;
     }
     if (incident.kind === "latency") {
@@ -822,58 +821,122 @@
   }
 
   function formatDuration(seconds) {
-    return seconds >= 1 ? `${Math.round(seconds)}s` : `${seconds.toFixed(1)}s`;
+    return seconds >= 1 ? `${Math.round(seconds)} s` : `${seconds.toFixed(1)} s`;
   }
+
+  const pointAtPath = incident => {
+    const hops = incident ? INCIDENT_HOPS[incident.scope] || INCIDENT_HOPS[incident.kind] || [] : [];
+    window.dispatchEvent(new CustomEvent("houston:point", { detail: hops }));
+  };
 
   function renderIncidents(incidents) {
     incidentListEl.replaceChildren();
+    pointAtPath(null);
     if (!incidents.length) {
       const empty = document.createElement("p");
       empty.className = "incident-empty";
-      empty.textContent = "Nothing in this range.";
+      empty.textContent = "Nothing in the last 24 hours.";
       incidentListEl.appendChild(empty);
       return;
     }
     for (const incident of incidents.slice(0, MAX_RENDERED_INCIDENTS)) {
-      const row = document.createElement("div");
-      row.className = `incident is-${incident.kind}`;
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "incident";
 
       const time = document.createElement("span");
-      time.className = "incident-time";
+      time.className = "incident-time tabular-num";
       time.textContent = INCIDENT_TIME_FORMAT.format(new Date(incident.start));
 
-      const dot = document.createElement("span");
-      dot.className = "incident-dot";
+      const dot = document.createElement("i");
+      dot.className = `incident-dot is-${incident.kind}`;
 
       const text = document.createElement("span");
       text.className = "incident-text";
       text.textContent = describeIncident(incident);
-      // The slot is a timing fact, not an attribution: no single incident can
-      // be pinned on a handover, only the distribution of many of them.
-      text.title = `${incidentDetail(incident)} Started at second :${incident.slot_second} of the 15 s satellite cycle.`;
 
       const duration = document.createElement("span");
-      duration.className = "incident-duration";
+      duration.className = "incident-duration tabular-num";
       duration.textContent = formatDuration(incident.duration_s);
 
-      row.append(time, dot, text, duration);
+      // The slot is a timing fact, not an attribution: no single incident can
+      // be pinned on a handover, only the distribution of many of them.
+      const detail = document.createElement("span");
+      detail.className = "incident-detail";
+      detail.textContent = `${incidentDetail(incident)} Started at second :${incident.slot_second} of the 15 s satellite cycle.`;
+
+      const showDetail = () => {
+        const isOpen = openIncident === incident.start;
+        detail.hidden = !isOpen;
+        row.setAttribute("aria-expanded", String(isOpen));
+      };
+      row.addEventListener("click", () => {
+        openIncident = openIncident === incident.start ? null : incident.start;
+        incidentListEl.querySelectorAll('[aria-expanded="true"]').forEach(other => {
+          other.setAttribute("aria-expanded", "false");
+          other.querySelector(".incident-detail").hidden = true;
+        });
+        showDetail();
+      });
+      for (const kind of ["pointerenter", "focus"]) row.addEventListener(kind, () => pointAtPath(incident));
+      for (const kind of ["pointerleave", "blur"]) row.addEventListener(kind, () => pointAtPath(null));
+      showDetail();
+
+      row.append(time, dot, text, duration, detail);
       incidentListEl.appendChild(row);
     }
   }
 
+  // One stacked column per hour, oldest on the left, so a bad night stands out.
+  function renderIncidentDay(incidents) {
+    const hours = Array.from({ length: INCIDENT_DAY_HOURS }, () => ({ loss: 0, latency: 0, outage: 0, total: 0 }));
+    const nowMs = Date.now();
+    for (const incident of incidents) {
+      const hour = hours[INCIDENT_DAY_HOURS - 1 - Math.floor((nowMs - new Date(incident.start).getTime()) / HOUR_MS)];
+      if (!hour || !(incident.kind in hour)) continue;
+      hour[incident.kind]++;
+      hour.total++;
+    }
+    const busiest = Math.max(1, ...hours.map(hour => hour.total));
+    incidentDayEl.replaceChildren(...hours.map((hour, index) => {
+      const column = document.createElement("span");
+      const from = new Date(nowMs - (INCIDENT_DAY_HOURS - index) * HOUR_MS);
+      column.title = `${hour.total} in the hour from ${INCIDENT_TIME_FORMAT.format(from).slice(0, 5)}`;
+      for (const kind of ["outage", "latency", "loss"]) {
+        if (!hour[kind]) continue;
+        const bar = document.createElement("i");
+        bar.className = `is-${kind}`;
+        bar.style.height = `${(100 * hour[kind]) / busiest}%`;
+        column.appendChild(bar);
+      }
+      return column;
+    }));
+  }
+
+  // Makes the list anew only when it differs, so a row stays hovered, focused and where it was.
+  function updateIncidents(incidents) {
+    const listing = JSON.stringify(incidents);
+    if (!listedIncidents) {
+      for (const element of [incidentListEl, incidentDayEl]) element.animate({ opacity: [0, 1] }, INCIDENT_FADE_MS);
+    }
+    if (listing !== listedIncidents) renderIncidents(incidents);
+    listedIncidents = listing;
+    renderIncidentDay(incidents);
+  }
+
   async function loadIncidents() {
-    const kindQuery = selectedIncidentKind ? `&kind=${selectedIncidentKind}` : "";
+    const kind = selectedIncidentKind, kindQuery = kind ? `&kind=${kind}` : "";
     try {
       const response = await fetch(`/incidents?range=${INCIDENT_RANGE_ID}${kindQuery}`, { cache: "no-store" });
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
       const payload = await response.json();
-      const incidents = Array.isArray(payload.incidents) ? payload.incidents : [];
-      incidentCountEl.textContent = `${payload.count} · ${INCIDENT_RANGE_ID}`;
-      renderIncidents(incidents);
+      if (kind !== selectedIncidentKind) return; // superseded by a later click
+      incidentCountEl.textContent = `${payload.count} in 24 h`;
+      updateIncidents(Array.isArray(payload.incidents) ? payload.incidents : []);
     } catch (error) {
       console.error("could not load incidents", error);
       incidentCountEl.textContent = "unavailable";
-      renderIncidents([]);
+      updateIncidents([]);
     }
   }
 
@@ -956,7 +1019,7 @@
 
   // ---- Live stream -------------------------------------------------------
   function connectToTelemetryStream() {
-    window.houstonSky.liveStream("/events", eventSource => {
+    liveStream("/events", eventSource => {
       eventSource.onopen = () => {
         connectionIndicator.className = "connection-status is-live";
         connectionText.textContent = "Telemetry live";
@@ -973,23 +1036,25 @@
       });
       eventSource.onmessage = event => {
         try {
-          applyLiveSample(JSON.parse(event.data));
+          const sample = JSON.parse(event.data);
+          updateReadouts(sample);
+          chartSample(sample);
         } catch {}
       };
       eventSource.onerror = () => {
         connectionIndicator.className = "connection-status is-lost";
-        connectionText.textContent = "Reacquiring…";
+        connectionText.textContent = "Reacquiring";
         setLinkState("OFFLINE");
       };
     }, () => {
       selectRange(viewWindow.selectedRange.id);
       loadIncidents();
       loadSummaryTiles();
-    });
+    }, "dashboard");
   }
 
   function connectToPingStream() {
-    window.houstonSky.liveStream("/pingevents", eventSource => {
+    liveStream("/pingevents", eventSource => {
       // Like the dish stream: history owns the charts, backfill only primes the
       // readouts — here with the last minute, so loss % is right immediately.
       eventSource.addEventListener("backfill", event => {
@@ -1007,45 +1072,51 @@
         try {
           const ping = JSON.parse(event.data);
           updatePingReadouts(ping);
-          chartPing(ping, false);
+          chartPing(ping);
         } catch {}
       };
       // Losing the dashboard server says nothing about the internet, so show no
       // reading rather than a stale one.
       eventSource.onerror = () => clearPingReadouts();
-    });
+    }, null, "dashboard");
   }
 
-  // Repaint once per second even without new data, so the strip keeps
-  // advancing to keep "now" at the right edge — otherwise a disconnected
-  // client would show a frozen chart with the last sample stuck on the right.
-  const REPAINT_INTERVAL_MS = 1000;
-  setInterval(() => scopes.forEach(scope => scope.draw()), REPAINT_INTERVAL_MS);
+  // Coming back to the dashboard loads everything again, so nothing is kept up to date in the meantime.
+  const every = (intervalMs, task) => setInterval(() => {
+    if (isOnShow("dashboard")) task();
+  }, intervalMs);
+
+  every(REPAINT_INTERVAL_MS, () => scopes.forEach(scope => scope.advance()));
 
   // On a long range, live 1 Hz samples pile onto a downsampled series and the
   // right-hand end slowly gets denser than the rest. Re-pulling occasionally
   // re-buckets it. Might cause reload flicker
   const REBUCKET_INTERVAL_MS = 5 * 60 * 1000;
   const REBUCKET_RANGES_LONGER_THAN_MS = 15 * 60 * 1000;
-  setInterval(() => {
+  every(REBUCKET_INTERVAL_MS, () => {
     const spanMs = viewWindow.selectedRange.spanMs;
     if (spanMs === null || spanMs > REBUCKET_RANGES_LONGER_THAN_MS) {
       selectRange(viewWindow.selectedRange.id);
     }
-  }, REBUCKET_INTERVAL_MS);
+  });
 
   // Incidents are derived from logs that only move once a second; a slow
   // timer is enough, and it costs a file read.
   const INCIDENT_REFRESH_MS = 30 * 1000;
-  setInterval(loadIncidents, INCIDENT_REFRESH_MS);
-  setInterval(loadSummaryTiles, SUMMARY_REFRESH_MS);
+  every(INCIDENT_REFRESH_MS, loadIncidents);
+  every(SUMMARY_REFRESH_MS, loadSummaryTiles);
 
-  window.addEventListener("resize", () => scopes.forEach(scope => scope.resizeCanvas()));
+  const scenePrompt = byId("scene-prompt");
+  const showScenePrompt = location => {
+    scenePrompt.hidden = !location || Boolean(location.location_set);
+  };
+  window.addEventListener("houston:location", event => showScenePrompt(event.detail));
+  showScenePrompt(window.houstonSky.location);
+
   buildRangeBar();
   buildIncidentFilter();
   loadIncidents();
   loadSummaryTiles();
-  scopes.forEach(scope => scope.resizeCanvas());
   connectToTelemetryStream();
   connectToPingStream();
   selectRange(DEFAULT_RANGE_ID);

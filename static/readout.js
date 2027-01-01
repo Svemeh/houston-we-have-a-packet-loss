@@ -7,13 +7,13 @@
   const LIGHT_KM_PER_MS = 299.792458;
   const COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
   const STATUS_TEXT = {
-    ambiguous: ["NO CLEAR MATCH", "two satellites fit this slot's arc about equally"],
-    stale_elements: ["STALE ELEMENTS", (slot) => `satellite elements are ${slot.elements_age_h} h old; Celestrak refresh failing`],
-    few_pixels: ["ARC TOO SHORT", "too few map cells this slot to match"],
-    no_location: ["NO LOCATION", "set your location in the Sky View card"],
-    no_elements: ["NO ELEMENTS", "waiting on celestrak for satellite elements"],
-    unsupported_frame: ["UNSUPPORTED", "this dish's obstruction map can't be matched"],
-    error: ["NO ANSWER", "the dish did not answer this slot"],
+    ambiguous: ["No clear match", "two satellites fit this slot's arc about equally"],
+    stale_elements: ["Stale elements", (slot) => `satellite elements are ${slot.elements_age_h} h old; Celestrak refresh failing`],
+    few_pixels: ["Arc too short", "too few map cells this slot to match"],
+    no_location: ["No location", "set your location in the Sky view card"],
+    no_elements: ["No elements", "waiting on Celestrak for satellite elements"],
+    unsupported_frame: ["Unsupported", "this dish's obstruction map can't be matched"],
+    error: ["No answer", "the dish did not answer this slot"],
   };
 
   const root = document.getElementById("readout");
@@ -47,7 +47,7 @@
     const consecutive = previous && latest && Date.parse(latest.slot_start) - Date.parse(previous.slot_start) === SLOT_SECONDS * 1000;
     if (ui.last) ui.last.hidden = !consecutive || !shared.currentSlot();
     if (!consecutive) return;
-    setText(ui["last-label"], `HANDOVER AT :${pad(new Date(latest.slot_start).getUTCSeconds())}`);
+    setText(ui["last-label"], `Handover at :${pad(new Date(latest.slot_start).getUTCSeconds())}`);
     const same = previous.status === "matched" && latest.status === "matched" && previous.best.satellite === latest.best.satellite;
     setText(ui["last-text"], same ? `kept ${latest.best.satellite}` : `${slotName(previous)} → ${slotName(latest)}`);
     updateBurst(latest);
@@ -55,8 +55,8 @@
 
   const describeBurst = (sample) => {
     const rtts = sample.rtt_ms.filter((rtt) => rtt >= 0);
-    const peak = rtts.length ? ` · peak ${Math.round(Math.max(...rtts))} ms` : "";
-    if (sample.lost === 0) return { text: `clean${peak}`, kind: "clean" };
+    const peak = rtts.length ? `, peak ${Math.round(Math.max(...rtts))} ms` : "";
+    if (sample.lost === 0) return { text: `no pings lost${peak}`, kind: "clean" };
     if (sample.errors === sample.lost) return { text: `probes failed to send${peak}`, kind: "" };
     if (!rtts.length) return { text: "all probes lost", kind: "lost" };
     return { text: `lost ${sample.lost} ${sample.lost === 1 ? "probe" : "probes"}${peak}`, kind: "lost" };
@@ -119,46 +119,46 @@
       return;
     }
     const lat = location.latitude_deg, lon = location.longitude_deg;
-    const where = `DISH ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
+    const where = `Dish at ${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
     const sky = shared.sky;
     if (!sky) {
       setText(ui.foot, where);
       return;
     }
     if (sky.tracked_count === 0) {
-      setText(ui.foot, `${where} · waiting on celestrak`);
+      setText(ui.foot, `${where}, waiting on Celestrak`);
       return;
     }
-    setText(ui.foot, `${where} · ${sky.in_cone_count} above ${sky.service_floor_deg}° · ${(sky.objects || []).length} above horizon`);
+    setText(ui.foot, `${where}. ${sky.in_cone_count} satellites above ${sky.service_floor_deg}°, ${(sky.objects || []).length} above the horizon.`);
   };
 
   // update redraws the whole panel from the shared state.
   const update = () => {
     const serving = shared.serving;
     const slot = shared.currentSlot();
-    const object = shared.servingObject();
+    const object = shared.location ? shared.servingObject() : null;
     for (const key of ["el", "az", "range", "height", "fit", "one-way"]) setText(ui[key], "—");
-    setText(ui.slot, slot ? `IDENTIFIED FOR SLOT ${slotLabel(slot.slot_start)}` : "SLOT");
+    setText(ui.slot, slot ? `Identified for slot ${slotLabel(slot.slot_start)}` : "Slot");
 
     if (!serving) {
       setStatus("—", "");
       setText(ui.name, "—");
       setText(ui.sub, "waiting for Houston");
     } else if (!serving.enabled) {
-      setStatus("TRACKING OFF", "off");
+      setStatus("Tracking off", "off");
       setText(ui.name, "—");
       setText(ui.sub, "satellite tracking is off (-track-satellite=false)");
     } else if (!slot) {
-      setStatus("WAITING", "caution");
+      setStatus("Waiting", "caution");
       setText(ui.name, "—");
       setText(ui.sub, serving.slot ? "no result for the last three slots" : "waiting for the first slot to finish");
     } else if (slot.status !== "matched" || !slot.best) {
-      const [pill, reason] = STATUS_TEXT[slot.status] || [slot.status.toUpperCase(), slot.status];
+      const [pill, reason] = STATUS_TEXT[slot.status] || [slot.status, slot.status];
       setStatus(pill, "caution");
       setText(ui.name, "—");
       setText(ui.sub, typeof reason === "function" ? reason(slot) : reason);
     } else {
-      setStatus("● MATCHED", "matched");
+      setStatus("Matched", "matched");
       setText(ui.name, slot.best.satellite);
       setText(ui.fit, `${slot.best.fit_deg.toFixed(2)}°`);
       if (object) {
@@ -169,7 +169,7 @@
         setText(ui.height, `${Math.round(shared.geo.heightOf(shared.location, object))} km`);
         setText(ui["one-way"], `${(object.range_km / LIGHT_KM_PER_MS).toFixed(1)} ms`);
       } else {
-        setText(ui.sub, `NORAD ${slot.best.norad_id} · not in the live sky right now`);
+        setText(ui.sub, `NORAD ${slot.best.norad_id}, not in the live sky right now`);
       }
     }
 
@@ -186,6 +186,16 @@
       loadBurst(slot.slot_start);
     }
     update();
+  };
+
+  // There is one readout. It moves to the page that shows it and leaves that page's empty place where it was.
+  shared.moveReadout = (page) => {
+    const place = document.querySelector(`[data-of="${page}"] .readout:not([id])`);
+    if (!place) return;
+    const mark = document.createComment("");
+    root.replaceWith(mark);
+    place.replaceWith(root);
+    mark.replaceWith(place);
   };
 
   window.addEventListener("houston:serving", (event) => onServing(event.detail));
