@@ -36,6 +36,7 @@
   const LEAVES_HOPS = -0.76; // where the path leaves and meets the Earth's edge
   const RETURNS_HOPS = 2.95;
   const MIN_AREA_HEIGHT_PX = 150;
+  const MIN_STEP_PX = 0.2; // the craft covers a pixel in some minutes
   const NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14);
   const LUNAR_MONTH_MS = 29.530588853 * 86400000;
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -65,6 +66,7 @@
 
   let uptime = null;
   let length = 0;
+  let flownPx = null; // how far along the course the craft is drawn
 
   const drawMoon = (x, y) => {
     moon.setAttribute("transform", `translate(${x} ${y})`);
@@ -92,6 +94,7 @@
     course.setAttribute("d", d);
     flown.setAttribute("d", d);
     length = course.getTotalLength();
+    flownPx = null;
     drawMoon(x, y);
     place();
   };
@@ -119,17 +122,19 @@
       const text = `Apollo 13 at ${clock}${lap > 1 ? `, lap ${lap}` : ""}, ${milestone}`;
       if (line.textContent !== text) line.textContent = text;
     }
-    if (!length) return;
-    const share = progress(elapsed), here = course.getPointAtLength(share * length);
-    const before = course.getPointAtLength(Math.max(0, share * length - 1)), after = course.getPointAtLength(Math.min(length, share * length + 1));
-    const heading = (Math.atan2(after.y - before.y, after.x - before.x) * 180) / Math.PI;
-    craft.setAttribute("transform", `translate(${here.x} ${here.y}) rotate(${heading}) scale(0.8)`);
     craft.classList.toggle("is-silent", within(elapsed, BEHIND_MOON_S));
     craft.classList.toggle("is-lost", within(elapsed, TELEMETRY_LOST_S));
+    const px = progress(elapsed) * length;
+    if (!length || (flownPx !== null && Math.abs(px - flownPx) < MIN_STEP_PX)) return;
+    flownPx = px;
+    const here = course.getPointAtLength(px);
+    const before = course.getPointAtLength(Math.max(0, px - 1)), after = course.getPointAtLength(Math.min(length, px + 1));
+    const heading = (Math.atan2(after.y - before.y, after.x - before.x) * 180) / Math.PI;
+    craft.setAttribute("transform", `translate(${here.x} ${here.y}) rotate(${heading}) scale(0.8)`);
     craftName.setAttribute("x", here.x + 16);
     craftName.setAttribute("y", here.y + 22);
     craftName.textContent = elapsed < at(141, 30) ? "Odyssey and Aquarius" : "Odyssey";
-    flown.style.strokeDasharray = `${share * length} ${length}`;
+    flown.style.strokeDasharray = `${px} ${length}`;
   };
 
   // The dish reports whole seconds, so the 1.8 s dropout gets its own timers.

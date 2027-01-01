@@ -11,6 +11,7 @@
   const SATELLITE_PENDING_MS = 60 * 1000;
   const AXIS_FONT_PX = 11.5;
 
+  const shared = window.houstonSky;
   const byId = (id) => document.getElementById(id);
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour12: false });
@@ -107,17 +108,9 @@
   };
 
   const prepareCanvas = (canvas) => {
-    const ratio = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth, height = canvas.clientHeight;
-    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-    }
-    const context = canvas.getContext("2d");
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    context.font = `${AXIS_FONT_PX}px ${css("--type")}`;
-    return { context, width, height };
+    const prepared = shared.prepareCanvas(canvas);
+    prepared.context.font = `${AXIS_FONT_PX}px ${css("--type")}`;
+    return prepared;
   };
 
   const drawSlots = () => {
@@ -415,7 +408,7 @@
   };
 
   const pollBursts = async () => {
-    if (!window.houstonSky.isOnShow("diagnostics")) return;
+    if (!shared.isOnShow("diagnostics")) return;
     try {
       const [payload, serving, live] = await Promise.all([
         fetchJson("/handovers?range=1m"),
@@ -458,7 +451,7 @@
   window.addEventListener("houston:diag-range", (event) => setRange(event.detail.spanMs));
   window.addEventListener("resize", redraw);
   const catchUp = () => {
-    if (window.houstonSky.isOnShow("diagnostics")) loadBursts();
+    if (shared.isOnShow("diagnostics")) loadBursts();
   };
   document.addEventListener("visibilitychange", catchUp);
   window.addEventListener("houston:page", catchUp);

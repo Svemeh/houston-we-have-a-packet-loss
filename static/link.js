@@ -6,7 +6,9 @@
   const GROUND_RADIUS = 2.75;
   const FIT_RADIUS = 3.0; // dish, beam and satellite in most directions fit the panel at zoom 1
   const GLIDE_SECONDS = 0.35; // time constant for the satellite moving to a new position
-  const IDLE_FRAME_MS = 50; // 20 fps while the beam pulse runs
+  const IDLE_FRAME_MS = 50; // 20 fps, except in a handover or while it is turned
+  const HANDOVER_RAD = 0.06; // in a second a satellite moves less than this
+  const PULSE_PERIOD_MS = 1400; // one trip from dish to satellite
   const LIGHT_KM_PER_MS = 299.792458;
   const COMPASS_8 = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   const COMPASS_16 = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
@@ -200,12 +202,12 @@
   };
   // Keeps a label the same size on screen wherever it is, and slides it sideways to stay inside the panel.
   const sizeLabel = (sprite) => {
-    const { cssWidth, cssHeight, anchor } = sprite.userData;
-    const perPixel = (2 * Math.tan((camera.fov / 2) * DEG) * camera.position.distanceTo(sprite.position)) / Math.max(1, stage.clientHeight);
+    const { cssWidth, cssHeight, anchor } = sprite.userData, { width, height } = size;
+    const perPixel = (2 * Math.tan((camera.fov / 2) * DEG) * camera.position.distanceTo(sprite.position)) / height;
     sprite.scale.set(cssWidth * perPixel, cssHeight * perPixel, 1);
-    const x = ((sprite.position.clone().project(camera).x + 1) / 2) * stage.clientWidth;
+    const x = ((sprite.position.clone().project(camera).x + 1) / 2) * width;
     const margin = 4;
-    const lowest = (x + margin - stage.clientWidth) / cssWidth + 1, highest = (x - margin) / cssWidth;
+    const lowest = (x + margin - width) / cssWidth + 1, highest = (x - margin) / cssWidth;
     sprite.center.x = Math.min(Math.max(anchor[0], lowest), Math.max(lowest, highest));
   };
   const labels = {
@@ -306,21 +308,22 @@
     sprite.visible = true;
   };
 
-  let lastDraw = 0;
-  // draw renders one frame; it returns true while the satellite is still gliding.
-  const draw = (now) => {
-    const dt = lastDraw ? Math.min((now - lastDraw) / 1000, 0.25) : 0;
-    lastDraw = now;
+  const beam = new THREE.Vector3(); // from the dish to the satellite
+  let lastPose = 0;
+  // pose puts everything but the pulse in its place; it returns how far the satellite still has to glide, in radians.
+  const pose = (now) => {
+    const dt = lastPose ? Math.min((now - lastPose) / 1000, 0.25) : 0;
+    lastPose = now;
     placeCamera();
     const dishText = updateDish();
 
     const object = shared.location ? shared.servingObject() : null;
-    let gliding = false;
+    let left = 0;
     if (object) {
       const goal = direction(object.az, object.el);
       if (!showing) shown.copy(goal);
       else shown.lerp(goal, 1 - Math.exp(-dt / GLIDE_SECONDS)).normalize();
-      gliding = shown.angleTo(goal) > 0.001;
+      left = shown.angleTo(goal);
       showing = true;
     } else {
       showing = false;
@@ -336,15 +339,12 @@
       satellite.rotateX(Math.PI / 2);
       glow.position.copy(position);
 
-      const beam = position.clone().sub(dishCentre);
-      const length = beam.length();
-      beam.normalize();
+      beam.copy(position).sub(dishCentre);
       for (const mesh of [beamCore, beamGlow]) {
-        mesh.position.copy(dishCentre).addScaledVector(beam, length / 2);
-        mesh.quaternion.setFromUnitVectors(up, beam);
-        mesh.scale.set(1, length, 1);
+        mesh.position.copy(dishCentre).addScaledVector(beam, 0.5);
+        mesh.quaternion.setFromUnitVectors(up, shown);
+        mesh.scale.set(1, SATELLITE_DISTANCE, 1);
       }
-      pulse.position.copy(dishCentre).addScaledVector(beam, length * ((now % 1400) / 1400));
 
       setLine(groundRay, [new THREE.Vector3(0, 0.005, 0), direction(azDeg, 0, 2.4).setY(0.005)]);
       setLine(drop, [position, position.clone().setY(0.005)]);
@@ -360,7 +360,7 @@
       const height = shared.location ? Math.round(shared.geo.heightOf(shared.location, object)) : null;
       placeLabel(labels.satellite, position.clone().add(new THREE.Vector3(0, 0.25, 0)), `${object.name}${height === null ? "" : `, ${height} km high`}`);
       placeLabel(labels.elevation, direction(azDeg, elDeg / 2, 0.95).add(dishCentre), `${Math.round(object.el)}°`);
-      placeLabel(labels.range, dishCentre.clone().addScaledVector(beam, length * 0.62),
+      placeLabel(labels.range, dishCentre.clone().addScaledVector(beam, 0.62),
         `${Math.round(object.range_km)} km, ${(object.range_km / LIGHT_KM_PER_MS).toFixed(1)} ms`);
       setText(ui.direction, `${Math.round(object.az) % 360}° ${COMPASS_16[Math.round(object.az / 22.5) % 16]}, ${Math.round(object.el)}° up`);
     } else {
@@ -373,35 +373,40 @@
       placeLabel(labels[letter], direction(azDeg, 0, GROUND_RADIUS), letter);
     }
     for (const sprite of Object.values(labels)) if (sprite.visible) sizeLabel(sprite);
-    renderer.render(scene, camera);
-    return gliding;
+    return left;
   };
 
+  let size = { width: 1, height: 1 };
   const resize = () => {
-    renderer.setSize(stage.clientWidth, stage.clientHeight, false);
-    camera.aspect = stage.clientWidth / Math.max(1, stage.clientHeight);
+    size = { width: stage.clientWidth, height: Math.max(1, stage.clientHeight) };
+    renderer.setSize(size.width, size.height, false);
+    camera.aspect = size.width / size.height;
     camera.updateProjectionMatrix();
     markDirty();
   };
 
-  let dirty = true;
-  let animating = false;
+  let dirty = true; // something other than the pulse has to move
+  let swift = false; // a handover runs at full speed until it is nearly there
   let onScreen = true;
-  let frameRequest = 0;
-  let lastFrame = 0;
+  let frame = 0, idle = 0;
+  const nextFrame = () => {
+    clearTimeout(idle);
+    if (!frame) frame = requestAnimationFrame(loop);
+  };
   const loop = (now) => {
-    frameRequest = 0;
+    frame = 0;
     if (!onScreen || document.hidden) return;
-    if (dirty || animating || pointers.size || (showing && now - lastFrame >= IDLE_FRAME_MS)) {
-      dirty = false;
-      lastFrame = now;
-      animating = draw(now);
-    }
-    if (dirty || animating || showing || pointers.size) frameRequest = requestAnimationFrame(loop);
+    const left = dirty ? pose(now) : 0;
+    dirty = left > 0.001;
+    swift = left > (swift ? HANDOVER_RAD / 3 : HANDOVER_RAD);
+    pulse.position.copy(dishCentre).addScaledVector(beam, (now % PULSE_PERIOD_MS) / PULSE_PERIOD_MS);
+    renderer.render(scene, camera);
+    if (swift) nextFrame();
+    else if (showing) idle = setTimeout(nextFrame, IDLE_FRAME_MS);
   };
   function markDirty() {
     dirty = true;
-    if (!frameRequest) frameRequest = requestAnimationFrame(loop);
+    nextFrame();
   }
 
   new ResizeObserver(resize).observe(stage);

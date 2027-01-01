@@ -77,7 +77,9 @@
       toward,
     };
   };
-  const watcher = new MutationObserver(() => (isStale = true));
+  const markStale = () => (isStale = true);
+  const watcher = new MutationObserver(markStale);
+  window.addEventListener("resize", markStale);
 
   const draw = (progress) => {
     if (isStale) copyChain();

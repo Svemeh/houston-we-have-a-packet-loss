@@ -50,7 +50,7 @@
   };
 
   const setText = (element, text) => {
-    if (element) element.textContent = text;
+    if (element && element.textContent !== String(text)) element.textContent = text;
   };
 
   let latestSnapshot = null;
@@ -100,14 +100,6 @@
   const radiusForElevation = (elevationDeg, radius) => ((90 - elevationDeg) / 90) * radius;
 
   // ---- Drawing ---------------------------------------------------------
-
-  const resizeCanvas = () => {
-    const pixelRatio = window.devicePixelRatio || 1;
-    const cssSize = canvas.clientWidth;
-    canvas.width = Math.round(cssSize * pixelRatio);
-    canvas.height = Math.round(cssSize * pixelRatio);
-    drawing.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  };
 
   const drawGraticule = (centreX, centreY, radius) => {
     drawing.lineWidth = 1;
@@ -242,12 +234,7 @@
     drawing.restore();
   };
 
-  const render = () => {
-    const size = canvas.clientWidth;
-    if (!size) return;
-
-    drawing.clearRect(0, 0, size, size);
-
+  const render = shared.painter(canvas, ({ width: size }) => {
     const centreX = size / 2;
     const centreY = size / 2;
     const radius = size / 2 - COMPASS_ROOM_PX;
@@ -260,7 +247,7 @@
       drawSatellites(latestSnapshot.objects || [], centreX, centreY, radius);
       drawServing(latestSnapshot.objects || [], centreX, centreY, radius);
     }
-  };
+  });
 
   // ---- Readouts --------------------------------------------------------
 
@@ -431,13 +418,6 @@
     }
   };
 
-  window.addEventListener("resize", () => {
-    resizeCanvas();
-    render();
-  });
-
-  resizeCanvas();
-  render();
   setUpLocationPanel();
   window.addEventListener("houston:sky", (event) => applySnapshot(event.detail));
   window.addEventListener("houston:location", (event) => applyLocation(event.detail));

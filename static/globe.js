@@ -5,8 +5,8 @@
   const DAY_URL = "/vendor/earth-day.jpg";
   const NIGHT_URL = "/vendor/earth-night.jpg";
   const CONSTELLATION_REFRESH_MS = 60000; // fresh SGP4 states every minute; circular orbits in between are off by well under 1 km
-  const IDLE_FRAME_MS = 100; // about 10 fps unless the view is moving
-  const PULSE_FRAME_MS = 33; // about 30 fps while the beam pulse runs
+  const IDLE_FRAME_MS = 100; // 10 fps unless the view is moving
+  const PULSE_FRAME_MS = 33; // 30 fps while the beam's pulse runs
   const PULSE_PERIOD_MS = 1400; // one trip from dish to satellite
   const BEAM_RADIUS = 0.0011; // in Earth radii, about 7 km
   const PULSE_RADIUS = 0.0028;
@@ -55,7 +55,6 @@
 
   const shared = window.houstonSky;
   const { earth } = shared, { LOOK } = earth;
-  const { ecefToGeodetic } = shared.geo;
   let observer = null;
 
   const applyLocation = (location) => {
@@ -73,12 +72,6 @@
     console.warn("globe disabled", error);
     stage.classList.add("is-unavailable");
     setText(ui.caption, "The 3D view needs WebGL");
-  }
-
-  const dirtyState = { dirty: true };
-  function markDirty() {
-    dirtyState.dirty = true;
-    kick();
   }
 
   const sky = window.houstonPages.sky;
@@ -101,12 +94,13 @@
     const lat = latDeg * DEG, lon = lonDeg * DEG;
     return out.set(radius * Math.cos(lat) * Math.cos(lon), radius * Math.sin(lat), -radius * Math.cos(lat) * Math.sin(lon));
   };
-  const sceneFromEcef = (x, y, z, out) => {
-    const g = ecefToGeodetic(x, y, z);
-    return sceneFromLatLon(g.lat, g.lon, 1 + g.height / earth.RADIUS_KM, out);
-  };
   // A direction in the server's axes, in the scene's.
   const sceneAxis = ([x, y, z], out = new THREE.Vector3()) => out.set(x, z, -y);
+  // The map is wrapped around a ball by latitude, so a satellite goes over the place that it really is above.
+  const sceneFromEcef = (x, y, z, out) => {
+    const { up, height } = shared.geo.aboveGround(x, y, z);
+    return sceneAxis(up, out).multiplyScalar(1 + height / earth.RADIUS_KM);
+  };
 
   const channels = ([r, g, b]) => new THREE.Color(r / 255, g / 255, b / 255);
 
@@ -304,6 +298,7 @@
       cloud = new THREE.BufferAttribute(new Float32Array(satellites.count * 3), 3);
       allCloud.geometry.setAttribute("position", cloud);
       lastPositions = 0;
+      setText(ui.caption, `${satellites.count.toLocaleString("en-US")} satellites at true altitude`);
       markDirty();
     } catch (error) {
       console.warn("constellation fetch failed", error);
@@ -571,12 +566,16 @@
   }
 
   // Draws the gimbal from the camera's current heading and tilt.
+  let gimbalShows = "";
+  document.fonts.ready.then(() => (gimbalShows = "")); // its N is drawn again in the page's own font
   const drawGimbal = () => {
     if (!gimbalContext) return;
     const g = gimbalContext, c = GIMBAL_PX / 2, r = c - 12;
     const dishMode = view.focus >= 0.5;
     const facing = dishMode ? (view.heading + 180) % 360 : 0;
     const tilt = dishMode ? view.tilt : 90;
+    if (gimbalShows === `${facing} ${tilt}`) return;
+    gimbalShows = `${facing} ${tilt}`;
     g.clearRect(0, 0, GIMBAL_PX, GIMBAL_PX);
     g.lineWidth = 1.2;
     g.strokeStyle = GIMBAL_COLOURS.rim;
@@ -755,7 +754,6 @@
       placeTag(ui.pickTag, scenePosition(satellites.index.get(selectedName)), selectedName);
     }
     updateServing();
-    setText(ui.caption, satellites ? `${satellites.count.toLocaleString("en-US")} satellites at true altitude` : "Loading satellites");
     renderer.render(scene, camera);
   };
 
@@ -775,28 +773,25 @@
 
   let awake = root.dataset.page === "sky";
   let onScreen = true;
-  let frameRequest = 0;
-  let lastFrame = 0;
+  let frame = 0, idle = 0;
   const loop = (now) => {
-    frameRequest = 0;
+    frame = 0;
     if (!awake || flight || !onScreen || document.hidden) return;
-    if (dirtyState.dirty || target || pointers.size || now - lastFrame >= (pulse.visible && !reduceMotion ? PULSE_FRAME_MS : IDLE_FRAME_MS)) {
-      dirtyState.dirty = false;
-      lastFrame = now;
-      draw(now);
-    }
-    frameRequest = requestAnimationFrame(loop);
+    draw(now);
+    if (target) markDirty();
+    else idle = setTimeout(markDirty, pulse.visible && !reduceMotion ? PULSE_FRAME_MS : IDLE_FRAME_MS);
   };
-  function kick() {
-    if (renderer && !frameRequest) frameRequest = requestAnimationFrame(loop);
+  function markDirty() {
+    clearTimeout(idle);
+    if (!frame) frame = requestAnimationFrame(loop);
   }
 
   new ResizeObserver(resize).observe(stage);
   new IntersectionObserver((entries) => {
     onScreen = entries[entries.length - 1].isIntersecting;
-    kick();
+    markDirty();
   }).observe(stage);
-  document.addEventListener("visibilitychange", kick);
+  document.addEventListener("visibilitychange", markDirty);
 
   window.addEventListener("houston:sky", markDirty);
   window.addEventListener("houston:serving", markDirty);

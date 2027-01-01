@@ -9,6 +9,7 @@
   <link rel="preload" href="/vendor/jost.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <script src="/feed.js" defer></script>
+  <script src="/canvas.js" defer></script>
   <script src="/earth.js" defer></script>
   <script src="/pages.js" defer></script>
   <script src="/vendor/three.min.js" defer></script>
@@ -52,7 +53,7 @@
           </div>
         </div>
         <div class="stage-under">
-          <div class="stage-caption" id="globe-caption"></div>
+          <div class="stage-caption" id="globe-caption">Loading satellites</div>
           <div class="view-buttons">
             <button type="button" class="icon-button" id="globe-view-globe" title="Whole globe" aria-label="Show the whole globe">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7.5h14M5 16.5h14"/></svg>

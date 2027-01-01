@@ -4,7 +4,9 @@
   const POLL_MS = 1000;
   const FETCH_RANGE = "75s";
   const GLIDE_SECONDS = 0.35; // time constant for the satellite moving to a new position
+  const GLIDE_OVER_PX = 6; // a handover glides; the second by second steps are smaller than this
   const PACKET_MS = 1700; // one ping's trip across the path; the real one takes about 30 ms
+  const PACKET_STEP_PX = 12; // about as far as a ping gets in one frame
   const MAX_PACKETS_PER_POLL = 2;
   const IDLE_APEX = { hops: 0.72, height: 0.088 }; // where the space hop bends while the satellite is unknown
   const NODE_RADIUS_PX = 5;
@@ -145,30 +147,28 @@
     set(parts.hops[key].note, { x: at.x, y: at.y - 17 });
   };
 
-  let gliding = 0, lastGlide = 0;
+  let frame = 0, lastFrame = 0; // lastFrame is 0 when the satellite is not gliding
   const glide = (now) => {
-    gliding = 0;
-    const goal = goalApex(), dt = lastGlide ? Math.min((now - lastGlide) / 1000, 0.1) : 0.016;
-    lastGlide = now;
-    const jump = !apex.ready || reduceMotion || apex.known !== Boolean(goal.object);
+    frame = 0;
+    const goal = goalApex(), known = Boolean(goal.object);
+    const away = () => Math.hypot(goal.x - apex.x, goal.y - apex.y);
+    const jump = !apex.ready || reduceMotion || apex.known !== known || (!lastFrame && away() < GLIDE_OVER_PX);
+    const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.1) : 0.016;
     const ease = jump ? 1 : 1 - Math.exp(-dt / GLIDE_SECONDS);
-    apex.x += (goal.x - apex.x) * ease;
-    apex.y += (goal.y - apex.y) * ease;
-    apex.known = Boolean(goal.object);
-    apex.ready = true;
+    Object.assign(apex, { x: apex.x + (goal.x - apex.x) * ease, y: apex.y + (goal.y - apex.y) * ease, known, ready: true });
     drawSpaceHop(goal);
-    if (Math.hypot(goal.x - apex.x, goal.y - apex.y) > 0.3) gliding = requestAnimationFrame(glide);
-    else lastGlide = 0;
+    lastFrame = away() > 0.3 ? now : 0;
+    if (lastFrame) frame = requestAnimationFrame(glide);
   };
   const moveSatellite = () => {
-    if (scene.layout && scene.layout.width && !gliding) gliding = requestAnimationFrame(glide);
+    if (shared.isOnShow("dashboard") && !frame) frame = requestAnimationFrame(glide);
   };
 
   const redraw = () => {
     if (!scene.layout || !scene.layout.width) return;
     drawGroundHops();
     apex.ready = false;
-    cancelAnimationFrame(gliding);
+    cancelAnimationFrame(frame);
     glide(performance.now());
   };
 
@@ -265,28 +265,34 @@
     });
   };
 
+  // Points along a hop, one for every few pixels. They are kept until the hop is drawn in another place.
+  const kept = new Map();
+  const pointsOf = (key) => {
+    const { line } = parts.hops[key], d = line.getAttribute("d");
+    if (!kept.has(key) || kept.get(key).d !== d) {
+      const length = line.getTotalLength(), steps = Math.ceil(length / PACKET_STEP_PX);
+      kept.set(key, { d, points: Array.from({ length: steps }, (_, step) => line.getPointAtLength((length * step) / steps)) });
+    }
+    return kept.get(key).points;
+  };
+
+  // Made of many small moves instead of an offset-path, because the browser can run those without drawing the page again.
   const launch = (lostHop) => {
     if (reduceMotion || document.hidden || document.documentElement.dataset.page !== "dashboard" || !apex.ready || !packets.animate) return;
-    const lines = ORDER.map((key) => parts.hops[key].line);
-    const lengths = lines.map((line) => line.getTotalLength());
-    const total = lengths.reduce((sum, length) => sum + length, 0);
-    if (!total) return;
-    const upTo = (index) => lengths.slice(0, index).reduce((sum, length) => sum + length, 0);
-    let end = 1;
+    const hops = ORDER.map(pointsOf), points = hops.flat();
+    let stop = points.length;
     if (lostHop) {
       // Lost past the dish with no word from the PoP: it stops at the PoP, between the two suspects.
-      const index = ORDER.indexOf(lostHop);
-      end = (index < 0 ? upTo(ORDER.indexOf("beyond")) : upTo(index) + lengths[index] / 2) / total;
+      const index = ORDER.indexOf(lostHop), last = index < 0 ? ORDER.indexOf("beyond") : index;
+      stop = hops.slice(0, last).flat().length + (index < 0 ? 1 : Math.ceil(hops[index].length / 2));
     }
+    const moves = points.slice(0, stop).map(({ x, y }) => ({ transform: `translate(${x}px, ${y}px)` }));
+    const timing = { duration: (PACKET_MS * stop) / points.length, fill: "forwards" };
     const packet = document.createElement("i");
     packet.className = "packet";
-    packet.style.offsetPath = `path("${lines.map((line, index) => (index ? line.getAttribute("d").replace("M", "L") : line.getAttribute("d"))).join("")}")`;
     packets.append(packet);
-    const flight = packet.animate(
-      [{ offsetDistance: "0%", opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.92 }, { offsetDistance: `${end * 100}%`, opacity: lostHop ? 1 : 0 }],
-      { duration: PACKET_MS * end, easing: "linear", fill: "forwards" },
-    );
-    flight.onfinish = () => {
+    packet.animate([{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.92 }, { opacity: lostHop ? 1 : 0 }], timing);
+    packet.animate(moves, timing).onfinish = () => {
       if (!lostHop) return packet.remove();
       packet.classList.add("is-gone");
       setTimeout(() => packet.remove(), 900);

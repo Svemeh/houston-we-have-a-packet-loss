@@ -15,6 +15,7 @@
   const AXIS_FONT_PX = 11.5;
   const LANE_WIDTH_PX = 1.5;
 
+  const shared = window.houstonSky;
   const segments = window.houstonSegments;
   const { DISH, CLOUDFLARE, GOOGLE, POP, SPACE_STATES, SEGMENTS, DISH_REPORT_AFTER_MS, CHAIN_WINDOW_MS } = segments;
   const { normalizeTel, firstIndexAtOrAfter, dishSawDrop } = segments;
@@ -30,6 +31,9 @@
     if (!values.length) return null;
     const sorted = [...values].sort((a, b) => a - b);
     return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  };
+  const setText = (node, text) => {
+    if (node.textContent !== text) node.textContent = text;
   };
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour12: false });
   const fmtMs = (value) => (value == null ? "—" : `${Math.round(value)} ms`);
@@ -120,7 +124,6 @@
   };
 
   const connectLive = () => {
-    const shared = window.houstonSky;
     shared.liveStream("/hopsevents", (hopStream) => {
       hopStream.addEventListener("backfill", (event) => {
         try {
@@ -151,19 +154,6 @@
         } catch {}
       };
     }, null, "diagnostics");
-  };
-
-  const prepareCanvas = (canvas) => {
-    const ratio = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth, height = canvas.clientHeight;
-    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-    }
-    const context = canvas.getContext("2d");
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    return { context, width, height };
   };
 
   const xOf = (t, width) => ((t - windowStart()) / state.range.spanMs) * width;
@@ -207,8 +197,7 @@
     byId("pair-compare").innerHTML = `<span>Lost: ${parts.join(", ")}</span>`;
   };
 
-  const drawStrip = () => {
-    const { context, width, height } = prepareCanvas(byId("strip"));
+  const drawStrip = ({ context, width, height }) => {
     context.fillStyle = css("--line-strong");
     context.fillRect(0, height / 2 - 0.5, width, 1);
     const counts = { lan: 0, dish: 0, space: 0, beyond: 0, unknown: 0 };
@@ -233,7 +222,7 @@
     const atLeast = { space: dishOnly.length > 0 && state.telBucketMs > 1000 ? "≥" : "" };
     drawPairCompare(start);
     drawMarker(context, width, height);
-    byId("strip-range").textContent = `last ${state.range.id}`;
+    setText(byId("strip-range"), `last ${state.range.id}`);
     byId("strip-legend").innerHTML = Object.entries(SEGMENTS)
       .map(([key, segment]) => `<span><i style="background:var(${segment.color})"></i>${segment.label} <b class="tabular-num">${atLeast[key] || ""}${counts[key]} s</b></span>`)
       .join("");
@@ -252,7 +241,11 @@
     byId("lane-list").innerHTML = lanes()
       .map((lane) => `<div class="diag-lane"><div class="diag-lane-head"><span class="label" id="lane-label-${lane.key}">${lane.label}</span><span class="scope-range-label tabular-num" id="lane-note-${lane.key}"></span></div><canvas id="lane-${lane.key}"></canvas></div>`)
       .join("");
-    for (const lane of lanes()) attachHover(byId(`lane-${lane.key}`));
+    lanes().forEach(({ key }, index) => {
+      const canvas = byId(`lane-${key}`);
+      attachHover(canvas);
+      charts.push(shared.painter(canvas, (prepared) => drawLane(lanes()[index], prepared)));
+    });
   };
 
   const lanePoints = (lane) => {
@@ -271,11 +264,8 @@
     });
   };
 
-  const drawLane = (lane) => {
-    const canvas = byId(`lane-${lane.key}`);
-    if (!canvas) return;
-    byId(`lane-label-${lane.key}`).textContent = lane.label;
-    const { context, width, height } = prepareCanvas(canvas);
+  const drawLane = (lane, { context, width, height }) => {
+    setText(byId(`lane-label-${lane.key}`), lane.label);
     const points = lane.ip || lane.tel ? lanePoints(lane) : [];
     const rtts = points.map((point) => point.rtt).filter((rtt) => rtt != null);
     const top = Math.max(5, (quantile(rtts, 0.99) || 0) * 1.25);
@@ -325,7 +315,7 @@
     if (lane.tel) lossText = `dish drop in ${lostTotal} ${state.telBucketMs > 1000 ? "buckets" : "s"}`;
     else if (fast) lossText = `drop ${fmtPct(sentTotal ? (100 * lostTotal) / sentTotal : null)}`;
     const note = lane.ip === POP && !points.length ? "not probed" : `${fmtMs(latest && latest.rtt)} now, ${lossText}`;
-    byId(`lane-note-${lane.key}`).textContent = lane.ip || lane.tel ? note : "";
+    setText(byId(`lane-note-${lane.key}`), lane.ip || lane.tel ? note : "");
   };
 
   // The chain sits on the Earth's edge, like the path on the dashboard.
@@ -419,8 +409,8 @@
     const part = chainParts.hops[key];
     const tone = state === "is-clean" ? "" : state;
     part.path.setAttribute("class", `chain-seg ${missing ? "is-missing" : state}`);
-    part.rtt.textContent = rttText;
-    part.loss.textContent = state === "is-affected" ? "affected" : lossText;
+    setText(part.rtt, rttText);
+    setText(part.loss, state === "is-affected" ? "affected" : lossText);
     part.rtt.setAttribute("class", `chain-value ${tone}`);
     part.loss.setAttribute("class", `chain-note ${tone}`);
   };
@@ -456,20 +446,19 @@
       setSegment(key, beyond, lossText(key), states[key], noData);
     }
 
-    const shared = window.houstonSky || {};
-    const slot = shared.currentSlot ? shared.currentSlot() : null;
+    const slot = shared.currentSlot();
     if (slot && slot.status === "matched" && slot.best) {
-      chainParts.satName.textContent = slot.best.satellite;
+      setText(chainParts.satName, slot.best.satellite);
       chainParts.satName.setAttribute("class", "chain-value is-satellite");
-      chainParts.satNote.textContent = "";
+      setText(chainParts.satNote, "");
     } else {
-      chainParts.satName.textContent = "satellite unknown";
+      setText(chainParts.satName, "satellite unknown");
       chainParts.satName.setAttribute("class", "chain-value");
-      chainParts.satNote.textContent = slot ? slot.status.replace(/_/g, " ") : "";
+      setText(chainParts.satNote, slot ? slot.status.replace(/_/g, " ") : "");
     }
 
     const status = byId("chain-status");
-    status.textContent = noData ? "waiting for pings" : chain.text;
+    setText(status, noData ? "waiting for pings" : chain.text);
     status.className = `scope-range-label ${noData ? "" : chain.tone}`;
   };
 
@@ -505,11 +494,10 @@
 
   const updateHoverReadout = () => {
     const marker = state.hoverMs ?? state.pinnedMs;
-    byId("hover-readout").textContent = marker == null ? "Hover the strip or a lane. Click the strip to pin a moment." : `${state.pinnedMs != null && state.hoverMs == null ? "Pinned: " : ""}${describeMoment(marker)}`;
+    setText(byId("hover-readout"), marker == null ? "Hover the strip or a lane. Click the strip to pin a moment." : `${state.pinnedMs != null && state.hoverMs == null ? "Pinned: " : ""}${describeMoment(marker)}`);
   };
 
   const attachHover = (canvas) => {
-    if (!canvas) return;
     canvas.addEventListener("mousemove", (event) => {
       const rect = canvas.getBoundingClientRect();
       state.hoverMs = windowStart() + ((event.clientX - rect.left) / rect.width) * state.range.spanMs;
@@ -521,11 +509,11 @@
     });
   };
 
+  const charts = []; // each asks for its own drawing
   const redraw = () => {
     pruneOld();
     drawChain();
-    drawStrip();
-    for (const lane of lanes()) drawLane(lane);
+    for (const chart of charts) chart();
     updateHoverReadout();
   };
 
@@ -548,6 +536,7 @@
   };
 
   const strip = byId("strip");
+  charts.push(shared.painter(strip, drawStrip));
   attachHover(strip);
   strip.addEventListener("click", () => {
     if (state.hoverMs == null) return;
@@ -564,14 +553,13 @@
   announceRange();
   buildChain();
   buildLanes();
-  window.addEventListener("resize", redraw);
   window.addEventListener("houston:serving", drawChain);
   connectLive();
   loadRange();
   setInterval(() => {
-    if (window.houstonSky.isOnShow("diagnostics")) redraw();
+    if (shared.isOnShow("diagnostics")) redraw();
   }, 1000);
   setInterval(() => {
-    if (state.range.spanMs > REFETCH_RANGES_LONGER_THAN_MS) loadRange();
+    if (shared.isOnShow("diagnostics") && state.range.spanMs > REFETCH_RANGES_LONGER_THAN_MS) loadRange();
   }, REFETCH_MS);
 })();

@@ -10,12 +10,13 @@
     OFFLINE: { tone: "is-alarm", message: "Telemetry link down" },
   };
 
+  const { painter, liveStream, isOnShow } = window.houstonSky;
   const byId = elementId => document.getElementById(elementId);
   // The tile set is chosen in index.html; a readout whose tile isn't there is
   // simply not shown, rather than throwing on every sample.
   const setText = (elementId, text) => {
     const element = byId(elementId);
-    if (element) element.textContent = text;
+    if (element && element.textContent !== String(text)) element.textContent = text;
   };
   const setClassName = (elementId, className) => {
     const element = byId(elementId);
@@ -169,24 +170,25 @@
   const LEADING_DOT_RADIUS_PX = 3.5;
   const HOVER_DOT_RADIUS_PX = 4;
   const DOT_RING_PX = 2;
+  const REPAINT_INTERVAL_MS = 1000; // without new samples
 
   // One hovered moment, shared, so every chart shows the same second.
   let hoverTimeMs = null;
   function setHoverTime(timeMs) {
     hoverTimeMs = timeMs;
-    scopes.forEach(scope => scope.hover());
+    scopes.forEach(scope => scope.redraw());
   }
 
   function createScope(config) {
     const canvas = byId(config.canvasId);
     const canvasCtx = canvas.getContext("2d");
-    const rangeLabelEl = byId(config.rangeLabelId);
     // Each point is {time: Date, value: number}. Chronological order is
     // preserved by construction (the hub is single-writer server-side, history
     // arrives sorted, live samples arrive newest-last).
     let points = [];
     let widthPx = 0;
     let heightPx = 0;
+    let drawnAtMs = 0;
     // Each scope tracks its own threshold: dish and ping history arrive from
     // separate requests and may be bucketed differently.
     let gapThresholdMs = MIN_GAP_THRESHOLD_MS;
@@ -200,15 +202,19 @@
 
     const plotWidth = () => Math.max(1, widthPx - PLOT_LEFT_PADDING_PX - PLOT_RIGHT_PADDING_PX);
 
-    function resizeCanvas() {
-      const pixelRatio = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      widthPx = rect.width;
-      heightPx = rect.height;
-      canvas.width = Math.round(widthPx * pixelRatio);
-      canvas.height = Math.round(heightPx * pixelRatio);
-      canvasCtx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    const redraw = painter(canvas, ({ width, height }) => {
+      widthPx = width;
+      heightPx = height;
+      drawnAtMs = Date.now();
       draw();
+      updateHoverBadge();
+    });
+
+    // Runs every second: lets go of old points, also while the chart is out of
+    // view, and keeps "now" at the right edge when no samples come in.
+    function advance() {
+      dropPointsBefore(viewWindowStartMs(Date.now()));
+      if (Date.now() - drawnAtMs >= REPAINT_INTERVAL_MS) redraw();
     }
 
     // Drop points that have scrolled off the left edge. Slicing once beats
@@ -233,15 +239,10 @@
     }
 
     function draw() {
-      canvasCtx.clearRect(0, 0, widthPx, heightPx);
-      if (!widthPx) return;
-
       const nowMs = Date.now();
       const windowStartMs = viewWindowStartMs(nowMs);
       const windowSpanMs = Math.max(1, nowMs - windowStartMs);
       const xForTime = timeMs => PLOT_LEFT_PADDING_PX + (plotWidth() * (timeMs - windowStartMs)) / windowSpanMs;
-
-      dropPointsBefore(windowStartMs);
 
       // Peak over visible samples only — a spike from the far end of the
       // window shouldn't dictate the scale after it scrolls off.
@@ -253,7 +254,7 @@
         if (point.value > peakValue) peakValue = point.value;
       }
       const { top: axisTop, step: gridStep } = pickAxis(peakValue, config.minAxisTop, config.maxAxisTop);
-      rangeLabelEl.textContent = !visiblePointCount ? "nothing logged" : peakValue === 0 && config.zeroText ? config.zeroText : `peak ${formatValue(peakValue)}`;
+      setText(config.rangeLabelId, !visiblePointCount ? "nothing logged" : peakValue === 0 && config.zeroText ? config.zeroText : `peak ${formatValue(peakValue)}`);
       const plotHeight = heightPx - PLOT_TOP_PADDING_PX - PLOT_BOTTOM_PADDING_PX;
       const plotBottom = PLOT_TOP_PADDING_PX + plotHeight;
       const plotRight = widthPx - PLOT_RIGHT_PADDING_PX;
@@ -352,15 +353,9 @@
       }
     }
 
-    // addPointSilently appends without redrawing. Used when loading a range so
-    // we can insert a couple thousand points without repainting once per point.
-    // Caller must invoke draw() when the batch is done.
-    function addPointSilently(time, value) {
-      points.push({ time, value });
-    }
     function addPoint(time, value) {
-      addPointSilently(time, value);
-      hover();
+      points.push({ time, value });
+      redraw();
     }
     // Trace-breaking threshold follows the server's bucket width, with slack
     // for jitter and the occasional dropped sample.
@@ -369,7 +364,7 @@
     }
     function clearPoints() {
       points = [];
-      hoverBadge.classList.remove("is-visible");
+      redraw();
     }
 
     // Binary search for the sample closest to the hovered time. Gated on pixel
@@ -426,11 +421,6 @@
       hoverBadge.style.top = canvas.offsetTop + "px";
     }
 
-    function hover() {
-      draw();
-      updateHoverBadge();
-    }
-
     const hoverFromPointer = event => {
       const nowMs = Date.now();
       const windowStartMs = viewWindowStartMs(nowMs);
@@ -441,7 +431,7 @@
     canvas.addEventListener("pointerdown", hoverFromPointer);
     for (const kind of ["pointerleave", "pointercancel"]) canvas.addEventListener(kind, () => setHoverTime(null));
 
-    return { resizeCanvas, draw, hover, addPoint, addPointSilently, clearPoints, setBucketWidth };
+    return { redraw, advance, addPoint, clearPoints, setBucketWidth };
   }
 
   const formatMs = value => `${Math.round(value)} ms`;
@@ -515,10 +505,9 @@
 
   // ---- Applying samples --------------------------------------------------
   // updateReadouts sets the current-state UI (alarm strip, tiles, uptime clock).
-  // chartSample only pushes to the strip charts. Splitting the two lets a
-  // range load push thousands of points silently without doing thousands of
-  // pointless UI updates — and keeps downsampled worst-case buckets out of the
-  // readouts, which must always show the genuine latest reading.
+  // chartSample only pushes to the strip charts, which keeps downsampled
+  // worst-case buckets out of the readouts: they must always show the genuine
+  // latest reading.
   const LATENCY_HOT_MS = 100;
   const LATENCY_WARM_MS = 70;
   const DROP_HOT_PERCENT = 5;
@@ -573,21 +562,15 @@
       : new Date().toLocaleTimeString([], { hour12: false }));
   }
 
-  function chartSample(sample, silent) {
+  function chartSample(sample) {
     if (sample.link_state === "OFFLINE") return;
     const timestamp = sample.timestamp ? new Date(sample.timestamp) : new Date();
     const dropPercent = (sample.drop_rate_fraction || 0) * 100;
-    const addMethod = silent ? "addPointSilently" : "addPoint";
-    packetLossScope[addMethod](timestamp, dropPercent);
-    downloadScope[addMethod](timestamp, sample.download_mbps || 0);
-    uploadScope[addMethod](timestamp, sample.upload_mbps || 0);
-    if (sample.latency_ms > 0) latencyScope[addMethod](timestamp, sample.latency_ms);
-    if (sample.power_w > 0) powerScope[addMethod](timestamp, sample.power_w);
-  }
-
-  function applyLiveSample(sample) {
-    updateReadouts(sample);
-    chartSample(sample, false);
+    packetLossScope.addPoint(timestamp, dropPercent);
+    downloadScope.addPoint(timestamp, sample.download_mbps || 0);
+    uploadScope.addPoint(timestamp, sample.upload_mbps || 0);
+    if (sample.latency_ms > 0) latencyScope.addPoint(timestamp, sample.latency_ms);
+    if (sample.power_w > 0) powerScope.addPoint(timestamp, sample.power_w);
   }
 
   // ---- Applying pings ----------------------------------------------------
@@ -628,15 +611,14 @@
     for (const id of ["cell-machine-to-internet-ping", "cell-machine-to-internet-loss"]) setClassName(id, "cell");
   }
 
-  function chartPing(ping, silent) {
+  function chartPing(ping) {
     const bucket = toPingBucket(ping);
     if (!bucket.sent) return;
     const timestamp = new Date(bucket.timestamp);
-    const addMethod = silent ? "addPointSilently" : "addPoint";
     // A fully lost bucket has no RTT; leave the ping trace alone and let the
     // loss chart carry it.
-    if (bucket.lost < bucket.sent && bucket.rtt_ms > 0) machineToInternetPingScope[addMethod](timestamp, bucket.rtt_ms);
-    machineToInternetLossScope[addMethod](timestamp, (bucket.lost / bucket.sent) * 100);
+    if (bucket.lost < bucket.sent && bucket.rtt_ms > 0) machineToInternetPingScope.addPoint(timestamp, bucket.rtt_ms);
+    machineToInternetLossScope.addPoint(timestamp, (bucket.lost / bucket.sent) * 100);
   }
 
   // ---- Range selector ----------------------------------------------------
@@ -711,16 +693,15 @@
           scope.clearPoints();
           scope.setBucketWidth(dishPayload.bucket_width_ms);
         });
-        for (const sample of dishPayload.samples) chartSample(sample, true);
+        dishPayload.samples.forEach(chartSample);
       }
       if (pingPayload) {
         machineToInternetScopes.forEach(scope => {
           scope.clearPoints();
           scope.setBucketWidth(pingPayload.bucket_width_ms);
         });
-        for (const bucket of pingPayload.samples) chartPing(bucket, true);
+        pingPayload.samples.forEach(chartPing);
       }
-      scopes.forEach(scope => scope.draw());
     } finally {
       if (loadToken === latestRangeLoadToken) rangeBarEl.classList.remove("is-loading");
     }
@@ -771,6 +752,7 @@
     INHIBIT_RF: "Dish radio was switched off",
   };
   const MAX_RENDERED_INCIDENTS = 200;
+  const INCIDENT_FADE_MS = 300; // the first time the list comes in
   // 24-hour, so the column stays one line whatever the locale default is.
   const INCIDENT_TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",
@@ -784,6 +766,7 @@
   const incidentCountEl = byId("incident-count");
   const incidentDayEl = byId("incident-day");
   let selectedIncidentKind = "";
+  let listedIncidents = ""; // what the list on screen was made from
   let openIncident = null; // start time of the row showing its explanation
 
   function buildIncidentFilter() {
@@ -848,6 +831,7 @@
 
   function renderIncidents(incidents) {
     incidentListEl.replaceChildren();
+    pointAtPath(null);
     if (!incidents.length) {
       const empty = document.createElement("p");
       empty.className = "incident-empty";
@@ -929,21 +913,30 @@
     }));
   }
 
+  // Makes the list anew only when it differs, so a row stays hovered, focused and where it was.
+  function updateIncidents(incidents) {
+    const listing = JSON.stringify(incidents);
+    if (!listedIncidents) {
+      for (const element of [incidentListEl, incidentDayEl]) element.animate({ opacity: [0, 1] }, INCIDENT_FADE_MS);
+    }
+    if (listing !== listedIncidents) renderIncidents(incidents);
+    listedIncidents = listing;
+    renderIncidentDay(incidents);
+  }
+
   async function loadIncidents() {
-    const kindQuery = selectedIncidentKind ? `&kind=${selectedIncidentKind}` : "";
+    const kind = selectedIncidentKind, kindQuery = kind ? `&kind=${kind}` : "";
     try {
       const response = await fetch(`/incidents?range=${INCIDENT_RANGE_ID}${kindQuery}`, { cache: "no-store" });
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
       const payload = await response.json();
-      const incidents = Array.isArray(payload.incidents) ? payload.incidents : [];
+      if (kind !== selectedIncidentKind) return; // superseded by a later click
       incidentCountEl.textContent = `${payload.count} in 24 h`;
-      renderIncidents(incidents);
-      renderIncidentDay(incidents);
+      updateIncidents(Array.isArray(payload.incidents) ? payload.incidents : []);
     } catch (error) {
       console.error("could not load incidents", error);
       incidentCountEl.textContent = "unavailable";
-      renderIncidents([]);
-      renderIncidentDay([]);
+      updateIncidents([]);
     }
   }
 
@@ -1026,7 +1019,7 @@
 
   // ---- Live stream -------------------------------------------------------
   function connectToTelemetryStream() {
-    window.houstonSky.liveStream("/events", eventSource => {
+    liveStream("/events", eventSource => {
       eventSource.onopen = () => {
         connectionIndicator.className = "connection-status is-live";
         connectionText.textContent = "Telemetry live";
@@ -1043,7 +1036,9 @@
       });
       eventSource.onmessage = event => {
         try {
-          applyLiveSample(JSON.parse(event.data));
+          const sample = JSON.parse(event.data);
+          updateReadouts(sample);
+          chartSample(sample);
         } catch {}
       };
       eventSource.onerror = () => {
@@ -1059,7 +1054,7 @@
   }
 
   function connectToPingStream() {
-    window.houstonSky.liveStream("/pingevents", eventSource => {
+    liveStream("/pingevents", eventSource => {
       // Like the dish stream: history owns the charts, backfill only primes the
       // readouts — here with the last minute, so loss % is right immediately.
       eventSource.addEventListener("backfill", event => {
@@ -1077,7 +1072,7 @@
         try {
           const ping = JSON.parse(event.data);
           updatePingReadouts(ping);
-          chartPing(ping, false);
+          chartPing(ping);
         } catch {}
       };
       // Losing the dashboard server says nothing about the internet, so show no
@@ -1086,29 +1081,30 @@
     }, null, "dashboard");
   }
 
-  // Repaint once per second even without new data, so the strip keeps
-  // advancing to keep "now" at the right edge — otherwise a disconnected
-  // client would show a frozen chart with the last sample stuck on the right.
-  const REPAINT_INTERVAL_MS = 1000;
-  setInterval(() => scopes.forEach(scope => scope.draw()), REPAINT_INTERVAL_MS);
+  // Coming back to the dashboard loads everything again, so nothing is kept up to date in the meantime.
+  const every = (intervalMs, task) => setInterval(() => {
+    if (isOnShow("dashboard")) task();
+  }, intervalMs);
+
+  every(REPAINT_INTERVAL_MS, () => scopes.forEach(scope => scope.advance()));
 
   // On a long range, live 1 Hz samples pile onto a downsampled series and the
   // right-hand end slowly gets denser than the rest. Re-pulling occasionally
   // re-buckets it. Might cause reload flicker
   const REBUCKET_INTERVAL_MS = 5 * 60 * 1000;
   const REBUCKET_RANGES_LONGER_THAN_MS = 15 * 60 * 1000;
-  setInterval(() => {
+  every(REBUCKET_INTERVAL_MS, () => {
     const spanMs = viewWindow.selectedRange.spanMs;
     if (spanMs === null || spanMs > REBUCKET_RANGES_LONGER_THAN_MS) {
       selectRange(viewWindow.selectedRange.id);
     }
-  }, REBUCKET_INTERVAL_MS);
+  });
 
   // Incidents are derived from logs that only move once a second; a slow
   // timer is enough, and it costs a file read.
   const INCIDENT_REFRESH_MS = 30 * 1000;
-  setInterval(loadIncidents, INCIDENT_REFRESH_MS);
-  setInterval(loadSummaryTiles, SUMMARY_REFRESH_MS);
+  every(INCIDENT_REFRESH_MS, loadIncidents);
+  every(SUMMARY_REFRESH_MS, loadSummaryTiles);
 
   const scenePrompt = byId("scene-prompt");
   const showScenePrompt = location => {
@@ -1117,12 +1113,10 @@
   window.addEventListener("houston:location", event => showScenePrompt(event.detail));
   showScenePrompt(window.houstonSky.location);
 
-  window.addEventListener("resize", () => scopes.forEach(scope => scope.resizeCanvas()));
   buildRangeBar();
   buildIncidentFilter();
   loadIncidents();
   loadSummaryTiles();
-  scopes.forEach(scope => scope.resizeCanvas());
   connectToTelemetryStream();
   connectToPingStream();
   selectRange(DEFAULT_RANGE_ID);

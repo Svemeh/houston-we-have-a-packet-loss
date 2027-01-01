@@ -510,14 +510,13 @@ input:focus-visible {
 
 .packet {
   position: absolute;
-  left: 0;
-  top: 0;
+  left: -3.5px;
+  top: -3.5px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 0 10px 2px rgba(170, 220, 255, 0.9);
-  offset-rotate: 0deg;
 }
 
 .packet.is-gone {
