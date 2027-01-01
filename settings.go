@@ -10,7 +10,8 @@ import (
 // Settings are the choices made from the dashboard rather than the command
 // line, kept in DefaultSettingsPath so they survive restarts and upgrades.
 type Settings struct {
-	Location *Observer `json:"location,omitempty"`
+	Location *Observer         `json:"location,omitempty"`
+	Games    map[string]string `json:"games,omitempty"` // program → game, on top of GamePrograms
 }
 
 // LoadSettings reads the settings file. A missing file is an empty Settings.

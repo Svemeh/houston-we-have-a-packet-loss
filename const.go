@@ -170,10 +170,77 @@ const (
 	ObstructionLiveMaxAge      = 3 * time.Second // "obstructed now" from the arc being traced is trusted this long
 	ObstructionMapSaveInterval = 5 * time.Minute
 
+	// Game sessions: what the connection did while each game ran. Never pruned (a few KB per hour played).
+	DefaultGameLogPath = DataDir + "/gameSessions.jsonl"
+	RouteGames         = "/games"
+	RouteGameMark      = "/games/mark"
+	GameDetectInterval = 5 * time.Second
+	GameSaveInterval   = 5 * time.Minute  // a crash loses at most this much of a session
+	GameCountMaxAge    = 10 * time.Second // the dashboard's counts for the running game are at most this old
+	GameMaxGap         = 1 * time.Minute  // a longer pause between checks (the PC slept) starts a new session
+	GameMaxSession     = 24 * time.Hour   // a longer session is split
+
+	// Pings sent only while a game runs. Never pruned (~1 MB per hour played).
+	DefaultGamePingLogPath = DataDir + "/gamePings.jsonl"
+	GamePingInterval       = 50 * time.Millisecond
+	GamePingTimeout        = 1 * time.Second
+	GamePingBatch          = 20 // pings per log line
+
+	// Ping spikes in a game: answers that take GameSpikeFactor times the session's normal ping, or don't come.
+	GameSpikeFactor    = 2.0
+	GameSpikeFloorMs   = 50.0                   // never call less than this a spike
+	GameSpikeMinPings  = 2                      // slow or lost in a row (100 ms), so one stray ping isn't a spike
+	GameSpikeMerge     = 500 * time.Millisecond // spikes closer together than this are one
+	GameBigSpikeMs     = 200
+	GameDropoutMs      = 1000
+	GameHandoverMargin = 500 * time.Millisecond // a spike starting this close to a handover counts as one; 1 in 15 does by chance
+	GameLocalSlowMs    = 25.0                   // router or dish pings above this are trouble on the local network
+	MaxBigSpikes       = 1000                   // kept per session
+
+	// Marks: the player says "I got disconnected" or "I'm lagging".
+	MarkDisconnect         = "disconnect"
+	MarkLag                = "lag"
+	GameMarkDebounce       = 10 * time.Second // presses this close together count once
+	GameDisconnectLookback = 60 * time.Second // the game notices late, so look this far back for the cause
+	GameLagLookback        = 20 * time.Second
+	MaxGameListed          = 50 // newest marks and big spikes sent to the dashboard
+
+	// Everything measured around each mark is copied here before the other logs are pruned. Never pruned (~150 KB per mark).
+	DefaultGameMomentLogPath = DataDir + "/gameMarks.jsonl"
+	GameMomentBefore         = 3 * time.Minute
+	GameMomentAfter          = 30 * time.Second
+
 	// SchedulerResyncAfter: a wake this far off plan restarts the 1/s schedule.
 	SchedulerResyncAfter = 3 * time.Second
 	SkipReportInterval   = 1 * time.Hour
 )
+
+// GamePrograms maps a program to the game it is, for games outside Steam. "games" in settings.json adds more.
+var GamePrograms = map[string]string{
+	"League of Legends.exe":       "League of Legends", // the match itself, not the client
+	"VALORANT-Win64-Shipping.exe": "VALORANT",
+}
+
+// GameHotkey marks something from inside a game (Windows). Ctrl and Shift are held with the key.
+type GameHotkey struct {
+	Kind  string
+	Name  string
+	Code  uintptr // Windows virtual key
+	Beeps int     // played when it was saved
+}
+
+var GameHotkeys = []GameHotkey{
+	{Kind: MarkDisconnect, Name: "Ctrl+Shift+F9", Code: 0x78, Beeps: 1},
+	{Kind: MarkLag, Name: "Ctrl+Shift+F8", Code: 0x77, Beeps: 2},
+}
+
+// SteamAppsIgnored are Steam apps that run in the background and aren't games.
+var SteamAppsIgnored = map[uint64]bool{
+	431960:  true, // Wallpaper Engine
+	250820:  true, // SteamVR
+	993090:  true, // Lossless Scaling
+	1905180: true, // OBS Studio
+}
 
 // DishHopTarget is the dish's LAN address, the same on every Starlink setup.
 const DishHopTarget = "192.168.100.1"

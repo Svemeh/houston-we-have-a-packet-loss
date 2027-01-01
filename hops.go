@@ -17,6 +17,7 @@ type HopResult struct {
 	Error   string  `json:"error,omitempty"`
 	Sent    int     `json:"sent,omitempty"`
 	Dropped int     `json:"dropped,omitempty"`
+	PeakMs  float64 `json:"peak_ms,omitempty"` // slowest of several probes, RTTMs is their median
 	PoPUp   *bool   `json:"pop_answered,omitempty"`
 }
 
@@ -162,7 +163,7 @@ func (hopPinger *HopPinger) PingAll(ctx context.Context) HopSample {
 		if result.Error == popWrongHop {
 			continue
 		}
-		sample.Hops[result.Target] = HopResult{RTTMs: result.RTTMs, Lost: result.Lost, Error: result.Error, Sent: result.Sent, Dropped: result.Dropped, PoPUp: result.PoPUp}
+		sample.Hops[result.Target] = HopResult{RTTMs: result.RTTMs, Lost: result.Lost, Error: result.Error, Sent: result.Sent, Dropped: result.Dropped, PeakMs: result.PeakMs, PoPUp: result.PoPUp}
 	}
 	return sample
 }

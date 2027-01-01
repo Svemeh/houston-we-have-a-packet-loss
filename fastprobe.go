@@ -118,5 +118,6 @@ func summariseFastProbes(target string, timestamp time.Time, results []fastProbe
 	}
 	sort.Float64s(answered)
 	sample.RTTMs = answered[len(answered)/2]
+	sample.PeakMs = answered[len(answered)-1]
 	return sample
 }

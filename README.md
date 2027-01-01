@@ -210,6 +210,7 @@ The image runs as a non-root user, so the host must allow ping sockets. See the 
 - **Diagnostics page** — `/diagnostics`: the path from this machine through router, dish and PoP to the internet, coloured by where loss is now (red) or in the last minute (amber), plus a strip showing the first failing segment for each lost second and per-hop RTT and loss lanes.
 
   ![Diagnostics page](docs/diagnostics.png)
+- **Games** (Windows) — sees which game is running (any Steam game, League of Legends matches, VALORANT) and pings 1.1.1.1 20 times a second while it runs. Counts ping spikes per game by size (double your normal ping, 200 ms, a second without answers), how many began at a satellite handover and how many came from your own network. Press `Ctrl+Shift+F9` in game when the server drops you and `Ctrl+Shift+F8` when you're lagging, or use the dashboard buttons: the table then shows which spikes dropped you and which you only felt, and everything measured from 3 minutes before to 30 seconds after is kept in `data/gameMarks.jsonl`. Only the process list and Steam's registry keys are read, never the game itself. For other games, add `"games": {"program.exe": "Name"}` to `data/settings.json` and restart. The hotkeys need Houston to run in your own session (`go run .` or `houston.exe`), not as the installed background task. Handovers are recognised by the clock, so keep the PC's clock synced.
 - **Hourly rollup** — loss, RTT p50/p90/p99/max and jitter per target, plus loss bucketed by second within the 15 s satellite slot. Kept forever at ~600 B/hour; feeds the jitter and handover-share tiles.
 
 ### Satellites
@@ -281,7 +282,7 @@ ICMP needs permission on Linux: `sudo sysctl -w net.ipv4.ping_group_range="0 214
 | `-router` | `auto` | LAN router for the hop pinger: `auto` (default gateway), an IP, or `none` |
 | `-no-hops` | off | Disable the pingers and the rollup |
 | `-track-satellite` | on | Identify the serving satellite every 15 s (clears the dish's obstruction map each slot); `-track-satellite=false` turns it off |
-| `-log`, `-hops-log`, `-outage-log`, `-rollup-log`, `-handover-log`, `-serving-log` | `data/*.jsonl` | Log locations |
+| `-log`, `-hops-log`, `-outage-log`, `-rollup-log`, `-handover-log`, `-serving-log`, `-game-log`, `-game-ping-log`, `-game-mark-log` | `data/*.jsonl` | Log locations |
 | `-obstruction-map` | `data/obstructionMap.json` | Houston's own obstruction map, kept while `-track-satellite` runs |
 | `-version` | | Print the version and exit |
 
@@ -296,6 +297,8 @@ Intervals, retention and thresholds live in [`const.go`](const.go).
 | `/history?range=1h` · `/pinghistory?range=1h` · `/hopshistory?range=1h` | Downsampled history (`range` = Go duration or `all`) |
 | `/rollup?range=24h` | Hourly rollups |
 | `/incidents?range=1h` | Incidents, newest first; optional `kind=loss`, `latency` or `outage` |
+| `/games` | Totals per game, the running session, the latest marks and big spikes |
+| `/games/mark` | `POST` `{"kind": "disconnect"}` or `{"kind": "lag"}` marks it in the running game, `DELETE` undoes the latest |
 | `/log` · `/hopslog` | Raw JSONL |
 | `/location` | Observer location: `GET`, or `POST` JSON `{"latitude_deg":…,"longitude_deg":…}` |
 | `/serving` · `/obstructionmap` | Latest serving-satellite slot · Houston's own obstruction map (the dish's own map without `-track-satellite`) |
@@ -321,6 +324,7 @@ Intervals, retention and thresholds live in [`const.go`](const.go).
 | `gateway*.go` | Finds the LAN router from the default gateway |
 | `rollup.go` | Hourly summary with handover-slot bucketing |
 | `events.go` | Incidents, derived from the logs on request |
+| `games*.go` · `gamepings.go` | Finds the running game, pings while it runs, spikes and marks per session, hotkeys, `gameSessions.jsonl`, `gamePings.jsonl`, `gameMarks.jsonl` |
 | `serving.go` · `servingfloor.go` | Serving satellite: obstruction-map reset, arc matching, `serving.jsonl` · the lowest elevation the dish is seen serving from |
 | `obstructionmap.go` | Houston's own obstruction map: merges each slot's traced cells, saves `obstructionMap.json` |
 | `logFile.go` · `storage.go` | JSONL persistence, pruning, range reads, downsampling · the read interface the history routes use |

@@ -245,14 +245,11 @@ func rewriteKeepingSamplesSince[T Timestamped](sourcePath, destPath string, cuto
 // LoadSamplesSince returns every sample at or after oldestWanted, oldest first.
 // A zero oldestWanted reads the whole file.
 func LoadSamplesSince[T Timestamped](logPath string, oldestWanted time.Time) ([]T, error) {
-	samples, didSeek, err := scanLogTail[T](logPath, oldestWanted, estimateTailBytes(oldestWanted))
+	samples, complete, err := scanLogTail[T](logPath, oldestWanted, estimateTailBytes(oldestWanted))
 	if err != nil {
 		return nil, err
 	}
-	// We guessed how far back to seek. If we started mid-file and the oldest
-	// record we found is still newer than the cutoff, records we wanted sit
-	// before our starting offset — the guess was too small, so re-read fully.
-	if didSeek && len(samples) > 0 && samples[0].SampleTime().After(oldestWanted) {
+	if !complete {
 		samples, _, err = scanLogTail[T](logPath, oldestWanted, readWholeFile)
 		if err != nil {
 			return nil, err
@@ -280,13 +277,14 @@ func estimateTailBytes(oldestWanted time.Time) int64 {
 }
 
 // scanLogTail reads the last maxTailBytes of the log (or all of it when
-// maxTailBytes is readWholeFile), returning in-range samples and whether it had
-// to seek to get there.
-func scanLogTail[T Timestamped](logPath string, oldestWanted time.Time, maxTailBytes int64) (samples []T, didSeek bool, err error) {
+// maxTailBytes is readWholeFile), returning in-range samples. complete is false
+// when it started mid-file at a record newer than oldestWanted, so there may be
+// more wanted records before it.
+func scanLogTail[T Timestamped](logPath string, oldestWanted time.Time, maxTailBytes int64) (samples []T, complete bool, err error) {
 	file, err := os.Open(logPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, false, nil
+			return nil, true, nil
 		}
 		return nil, false, err
 	}
@@ -297,7 +295,7 @@ func scanLogTail[T Timestamped](logPath string, oldestWanted time.Time, maxTailB
 		return nil, false, err
 	}
 
-	startOffset := int64(0)
+	startOffset, didSeek := int64(0), false
 	if maxTailBytes > 0 && fileInfo.Size() > maxTailBytes {
 		startOffset = fileInfo.Size() - maxTailBytes
 		didSeek = true
@@ -309,6 +307,8 @@ func scanLogTail[T Timestamped](logPath string, oldestWanted time.Time, maxTailB
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, scannerInitialBufferBytes), scannerMaxLineBytes)
 
+	complete = !didSeek
+	firstRecord := true
 	skipPartialFirstLine := didSeek // first line after a seek is probably a fragment
 	for scanner.Scan() {
 		if skipPartialFirstLine {
@@ -321,11 +321,16 @@ func scanLogTail[T Timestamped](logPath string, oldestWanted time.Time, maxTailB
 		if err := json.Unmarshal(scanner.Bytes(), &sample); err != nil {
 			continue
 		}
-		if oldestWanted.IsZero() || !sample.SampleTime().Before(oldestWanted) {
+		wanted := oldestWanted.IsZero() || !sample.SampleTime().Before(oldestWanted)
+		if firstRecord && !wanted {
+			complete = true
+		}
+		firstRecord = false
+		if wanted {
 			samples = append(samples, sample)
 		}
 	}
-	return samples, didSeek, scanner.Err()
+	return samples, complete, scanner.Err()
 }
 
 // timeBucket is a run of consecutive samples that fall in the same bucket.

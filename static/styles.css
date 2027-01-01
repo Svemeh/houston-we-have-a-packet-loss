@@ -1512,6 +1512,196 @@ header {
   margin: 8px 0 0;
 }
 
+/* ---- Games -------------------------------------------------------------- */
+
+.scope.is-games[hidden],
+.scope.is-games [hidden] {
+  display: none;
+}
+
+.scope.is-games {
+  padding-bottom: 12px;
+}
+
+.scope.is-games .scope-head {
+  gap: 16px;
+}
+
+.games-status {
+  text-align: right;
+}
+
+.games-status.is-playing {
+  color: var(--nominal);
+}
+
+.games-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.games-mark {
+  appearance: none;
+  background: var(--control);
+  border: 1px solid var(--mark);
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  padding: 7px 14px;
+}
+
+.games-mark.is-disconnect {
+  --mark: var(--alarm);
+}
+
+.games-mark.is-lag {
+  --mark: var(--amber);
+}
+
+.games-mark:hover:enabled {
+  background: color-mix(in srgb, var(--mark) 30%, var(--control));
+}
+
+.games-mark:focus-visible {
+  outline: 1px solid var(--amber);
+  outline-offset: 1px;
+}
+
+.games-mark:disabled {
+  border-color: var(--edge);
+  color: var(--label-dim);
+  cursor: default;
+}
+
+.games-scroll {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.games-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.games-table th {
+  padding: 0 0 6px 12px;
+  font-size: 11px;
+  font-weight: 400;
+  text-align: right;
+  color: var(--label);
+}
+
+.games-table td {
+  padding: 7px 0 7px 12px;
+  border-top: 1px solid var(--grid);
+  font-family: var(--mono);
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.games-table th:first-child,
+.games-table td:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.games-table .games-name {
+  font-family: var(--sans);
+  white-space: normal;
+}
+
+.games-table .is-playing .games-name {
+  color: var(--nominal);
+}
+
+.games-rate {
+  display: inline-block;
+  min-width: 54px;
+  color: var(--label-dim);
+}
+
+.games-none {
+  color: var(--label-dim);
+}
+
+.games-effect {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.games-effect .is-disconnect,
+.games-kind.is-disconnect {
+  color: var(--alarm);
+}
+
+.games-effect .is-lag,
+.games-kind.is-lag {
+  color: var(--amber);
+}
+
+.games-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+@media (max-width: 600px) {
+  .games-table th,
+  .games-table td {
+    padding-left: 7px;
+  }
+  .games-rate {
+    display: block;
+    min-width: 0;
+  }
+  .games-effect {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0;
+  }
+}
+
+.games-recent {
+  max-height: 148px;
+  margin-top: 6px;
+  border-top: 1px solid var(--grid);
+  overflow-y: auto;
+}
+
+.games-line {
+  display: flex;
+  gap: 12px;
+  padding: 6px 0 0;
+  font-size: 12px;
+}
+
+.games-time {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--label-dim);
+}
+
+.games-kind {
+  flex: none;
+  min-width: 72px;
+  color: var(--label);
+}
+
+.games-text {
+  color: var(--label);
+}
+
 /* ---- Strip charts ------------------------------------------------------ */
 
 .scopes {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -32,6 +33,7 @@ type dashboardSources struct {
 	hopsHub      *Hub[HopSample]
 	tracker      *SkyTracker
 	serving      *ServingTracker      // nil when tracking is off
+	games        *GameTracker         // nil shows no games
 	obstruction  *ObstructionMapper   // nil when tracking is off
 	dishMap      ObstructionMapSource // read directly when tracking is off; nil otherwise
 	dishTimeout  time.Duration
@@ -89,6 +91,8 @@ func serveDashboard(ctx context.Context, listenAddress string, sources dashboard
 	router.HandleFunc(RouteSkyEvents, newSkyStreamHandler(sources.tracker))
 	router.HandleFunc(RouteLocation, newLocationHandler(sources.tracker, sources.settingsPath))
 	router.HandleFunc(RouteServing, newServingHandler(sources.serving))
+	router.HandleFunc(RouteGames, newGamesHandler(sources.games))
+	router.HandleFunc(RouteGameMark, newGameMarkHandler(sources.games))
 	router.HandleFunc(RouteObstructionMap, newObstructionMapHandler(sources.obstruction, sources.dishMap, sources.dishTimeout))
 	router.HandleFunc(RouteConstellation, newConstellationHandler(sources.tracker))
 
@@ -460,6 +464,54 @@ func newServingHandler(serving *ServingTracker) http.HandlerFunc {
 			}
 		}
 		writeJSON(response, payload)
+	}
+}
+
+// newGamesHandler serves RouteGames: totals per game, the running session, the latest marks and big spikes.
+func newGamesHandler(games *GameTracker) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		writeJSON(response, games.View())
+	}
+}
+
+// newGameMarkHandler serves RouteGameMark: POST {"kind": "disconnect" or "lag"} adds a mark, DELETE undoes the latest one.
+// Like RouteLocation it only takes application/json, so another web page can't call it.
+func newGameMarkHandler(games *GameTracker) http.HandlerFunc {
+	return func(response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost && request.Method != http.MethodDelete {
+			response.Header().Set("Allow", "POST, DELETE")
+			http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !strings.HasPrefix(request.Header.Get("Content-Type"), "application/json") {
+			http.Error(response, "send JSON", http.StatusUnsupportedMediaType)
+			return
+		}
+		if games == nil {
+			http.Error(response, errNoGame.Error(), http.StatusConflict)
+			return
+		}
+		var err error
+		if request.Method == http.MethodDelete {
+			err = games.UndoMark()
+		} else {
+			var mark struct {
+				Kind string `json:"kind"`
+			}
+			if json.NewDecoder(http.MaxBytesReader(response, request.Body, 1024)).Decode(&mark) != nil {
+				http.Error(response, "send {\"kind\": \"disconnect\"} or {\"kind\": \"lag\"}", http.StatusBadRequest)
+				return
+			}
+			err = games.Mark(mark.Kind)
+		}
+		switch {
+		case errors.Is(err, errMarkKind):
+			http.Error(response, err.Error(), http.StatusBadRequest)
+		case err != nil:
+			http.Error(response, err.Error(), http.StatusConflict)
+		default:
+			writeJSON(response, games.View())
+		}
 	}
 }
 
