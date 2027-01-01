@@ -208,7 +208,7 @@ The image runs as a non-root user, so the host must allow ping sockets. See the 
 
   ![Handovers on the diagnostics page](docs/handovers.png)
 - **Dish telemetry** — status and outage history from the dish's gRPC API, including fields newer than the published protobufs (decoded by tag from the unknown-field bytes).
-- **Diagnostics page** — `/diagnostics`: the path from this machine through router, dish and PoP to the internet, coloured by where loss is now (red) or in the last minute (amber), plus a strip showing the first failing segment for each lost second and per-hop RTT and loss lanes. Opened from the dashboard, the path on the Earth's edge moves over and becomes the one on this page.
+- **Diagnostics page** — `/diagnostics`: the path from this machine through router, dish and PoP to the internet, coloured by where loss is now (red) or in the last minute (amber), plus a strip showing the first failing segment for each lost second and per-hop RTT and loss lanes. Opened from the dashboard, the path on the Earth's edge moves over and becomes the one on this page. Opened from the sky, the satellite's beam does.
 
   ![Diagnostics page](docs/diagnostics.png)
 - **Hourly rollup** — loss, RTT p50/p90/p99/max and jitter per target, plus loss bucketed by second within the 15 s satellite slot. Kept forever at ~600 B/hour; feeds the jitter and handover-share tiles.
@@ -218,7 +218,7 @@ The image runs as a non-root user, so the host must allow ping sockets. See the 
 - **Satellite sky view** — on the dashboard: every Starlink satellite above the horizon, propagated with SGP4 from SpaceX's own orbit predictions (Celestrak supplemental elements, refreshed every 2 h).
 - **Serving satellite and obstruction map** — names the satellite serving each 15 s slot by matching the arc it traces on the dish's obstruction map, and builds Houston's own obstruction map from those arcs, drawn as a 3D dome you can turn.
 - **Serving link** — a 3D view under the charts of the dish, tilted the way it reports, with a beam to the satellite it is talking to at the true elevation and azimuth, plus that satellite's range, altitude, one-way delay and the last handover. Drag to turn it.
-- **Sky view page** — `/sky`: opened from the dashboard, the panels move away and the Earth behind them turns into a full-page globe with every tracked satellite at its true altitude and the same serving-satellite panel. Click a satellite to see its orbit. NASA Blue Marble by day and city lights by night, Natural Earth 1:50m borders; three.js and the map data are served from the binary, so it works offline.
+- **Sky view page** — `/sky`: the other pages' panels move away and the Earth behind them turns into a full-page globe with every tracked satellite at its true altitude and the same serving-satellite panel. Click a satellite to see its orbit. NASA Blue Marble by day and city lights by night, Natural Earth 1:50m borders; three.js and the map data are served from the binary, so it works offline.
 
   ![Sky view page](docs/sky.png)
 
@@ -327,7 +327,7 @@ Intervals, retention and thresholds live in [`const.go`](const.go).
 | `logFile.go` · `storage.go` | JSONL persistence, pruning, range reads, downsampling · the read interface the history routes use |
 | `hub.go` · `server.go` | SSE fan-out and HTTP routes |
 | `sky.go` · `settings.go` | Orbit element fetch/cache and SGP4 propagation · location saved from the dashboard |
-| `static/` | Dashboard (vanilla JS, canvas charts). `feed.js` streams the sky data for every panel, `readout.js` is the serving-satellite panel, `link.js` the 3D dish view, `globe.js` + `sky.html` the sky page, `diagnostics.html` + `diagnostics.js` + `handovers.js` the diagnostics page, `scene.js` the Earth and satellites behind the dashboard, `path.js` the path on its horizon, `odyssey.js` the Apollo 13 clock, `pages.js` opens the other pages inside the dashboard, `flight.js` is the move to the sky and back, `descent.js` the move to the diagnostics and back, `segments.js` the loss-segment rules shared by both pages |
+| `static/` | Dashboard (vanilla JS, canvas charts). `feed.js` streams the sky data for every panel, `readout.js` is the serving-satellite panel, `link.js` the 3D dish view, `globe.js` + `sky.html` the sky page, `diagnostics.html` + `diagnostics.js` + `handovers.js` the diagnostics page, `scene.js` the Earth and satellites behind the dashboard, `earth.js` what that drawing and the globe have in common, `path.js` the path on its horizon, `odyssey.js` the Apollo 13 clock, `pages.js` keeps the three pages in one tab and moves between them (`flight.js` dashboard and sky, `descent.js` dashboard and diagnostics, `ascent.js` diagnostics and sky), `segments.js` the loss-segment rules shared by both pages |
 | `static/vendor/` | three.js r128, topojson-client, Natural Earth 1:50m countries (world-atlas, requantised), NASA Blue Marble and Black Marble (2048 px), a land and city-light mask made from the last two, and the Jost typeface (SIL Open Font License) |
 | `install.sh` · `install.ps1` | Installers (macOS/Linux · Windows) |
 

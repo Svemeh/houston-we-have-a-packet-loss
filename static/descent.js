@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  // Opens the diagnostics without leaving the dashboard. The path on the Earth's edge is the anchor: it moves and
+  // The move between the dashboard and the diagnostics. The path on the Earth's edge is the anchor: it moves and
   // reshapes into the chain on the diagnostics page, while the Earth under it fades to a thin line.
   const DESCENT_MS = 1400;
   // What happens when, as shares of the descent. The way back runs through them in reverse.
@@ -9,14 +9,12 @@
   const EARTH = [0.04, 0.62]; // the Earth fades out
   const OLD_TEXT = [0.06, 0.4]; // texts that only the dashboard has fade out
   const NEW_TEXT = [0.45, 0.85]; // texts that only the diagnostics have fade in
-  const ARRIVE = 0.36; // the diagnostics' panels come in
-  const PANELS_RETURN = 0.68; // the dashboard's panels are back from here
+  const CUES = { dashboard: { panels: 0.32, dock: 0.32 }, diagnostics: { panels: 0.36 } };
   const NAME_ASIDE = [0.04, 0.5]; // the satellite's name moves aside first, then down beside it
   const NAME_DOWN = [0.45, 0.9];
   const CURVE_POINTS = 40; // per hop
   const EDGE_GLOW = "#5c9fdc"; // the Earth's edge before it is a thin line
   const SATELLITE_MARK = { d: "M-7 -8h3v16h-3zM4 -8h3v16h-3zM-7 -1.5h14v3h-14z", width: 14, height: 16, chainWidth: 16, chainHeight: 18 };
-  const SCRIPTS = ["/diagnostics.js", "/handovers.js"];
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   // Which part of the path becomes which part of the chain. "internet" splits into the two addresses behind it.
@@ -24,22 +22,9 @@
   const NODES = [["machine", "mac"], ["router", "router"], ["dish", "dish"], ["pop", "pop"], ["internet", "cloudflare"], ["internet", "google"]];
   const SAME_READING = new Set(["lan", "dish", "cloudflare"]); // the same number on both pages
 
-  const root = document.documentElement;
   const hero = document.getElementById("hero");
-  const topbar = hero && hero.querySelector(".topbar");
-  const pages = window.houstonPages;
-  const shared = window.houstonSky;
-  const scene = window.houstonScene;
-  const path = window.houstonPath;
-  if (!pages || !path) return;
-  const { share, soften } = pages;
-  const earth = document.querySelectorAll(".scene canvas");
-
-  let main = null;
-  let chain = null;
-  let svg = null;
-  let moving = [];
-  let turns = 0; // counts changes of direction, so a slow start can tell it is out of date
+  const { moves, diagnostics, share, soften } = window.houstonPages;
+  let scene, path, chain, earth, svg, moving;
 
   // ---- Shapes ----------------------------------------------------------------
   // Every point is kept as a turn along the ground and a height over it, so what stands on the Earth's edge stays on it.
@@ -75,18 +60,11 @@
   const centre = (node) => ({ x: Number(node.getAttribute("cx")), y: Number(node.getAttribute("cy")) });
   const shifted = (at, by, from, scale) => ({ x: at.x + (by.x - from.x) * scale, y: at.y + (by.y - from.y) * scale });
 
-  // Browsers draw a panel on whole pixels; this is how far they nudge it.
-  const toPixel = (px) => Math.round(px * window.devicePixelRatio) / window.devicePixelRatio - px;
-
-  // The chain's drawing is scaled to fit its panel; this gives its place and scale in the hero's pixels.
+  // Where everything is at share t of the way: the Earth here (from), there (to) and now (ground).
   const look = (t) => {
-    const box = hero.getBoundingClientRect(), chainBox = chain.svg.getBoundingClientRect(), matrix = chain.svg.getScreenCTM();
-    const scale = matrix.a, left = matrix.e - box.left + toPixel(chainBox.left), top = matrix.f - box.top + toPixel(chainBox.top);
-    const place = ({ x, y }) => ({ x: x * scale + left, y: y * scale + top });
-    const from = scene.view();
-    const to = { ...place({ x: chain.limb.x, y: chain.limb.top + chain.limb.radius }), radius: chain.limb.radius * scale };
+    const from = scene.view(), { place, scale, ground: to } = diagnostics.layout();
     const ground = { x: mix(from.x, to.x, t), y: mix(from.y, to.y, t), radius: mix(from.radius, to.radius, t) };
-    return { t, from, to, ground, place, scale, width: box.width, left: box.left };
+    return { t, from, to, ground, place, scale };
   };
 
   // ---- Drawing ---------------------------------------------------------------
@@ -104,7 +82,7 @@
     const line = create("path", { class: "chain-limb" });
     moving.push((view, progress) => {
       const edge = (x, ground) => Math.asin(Math.min(1, Math.max(-1, (x - ground.x) / ground.radius)));
-      const ends = [[0, chain.limb.from], [view.width, chain.limb.to]].map(([x, chainX]) => {
+      const ends = [[0, chain.limb.from], [hero.clientWidth, chain.limb.to]].map(([x, chainX]) => {
         const turn = mix(edge(x, view.from), edge(view.place({ x: chainX, y: 0 }).x, view.to), view.t);
         return `${view.ground.x + view.ground.radius * Math.sin(turn)} ${view.ground.y - view.ground.radius * Math.cos(turn)}`;
       });
@@ -230,6 +208,7 @@
     svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("class", "descent");
     svg.setAttribute("aria-hidden", "true");
+    moving = [];
     const seen = new Set();
     const isSecond = (kind, key) => seen.has(kind + key) || !seen.add(kind + key);
     addGround();
@@ -245,11 +224,7 @@
     const view = look(soften(share(progress, TRAVEL)));
     for (const move of moving) move(view, progress);
 
-    // A narrow screen cuts the chain off at its panel's edges.
-    const panel = chain.svg.parentElement.getBoundingClientRect();
-    const cut = [view.left + view.width - panel.right, panel.left - view.left].map((px) => `${px * view.t}px`);
-    svg.style.clipPath = `inset(0 ${cut[0]} 0 ${cut[1]})`;
-
+    svg.style.clipPath = diagnostics.cut(view.t);
     const zoom = view.ground.radius / view.from.radius;
     for (const canvas of earth) {
       canvas.style.opacity = 1 - share(progress, EARTH);
@@ -257,83 +232,23 @@
     }
   };
 
-  // ---- There and back --------------------------------------------------------
+  // ---- The move --------------------------------------------------------------
 
-  const track = pages.track(DESCENT_MS, (progress) => {
-    draw(progress);
-    root.classList.toggle("to-diagnostics", track.forward || progress > PANELS_RETURN);
-    root.classList.toggle("diagnostics-in", track.forward && progress > ARRIVE);
-    if (track.forward && progress === 1) arrive();
-    else if (!track.forward && progress === 0) finish();
+  moves.push({
+    between: ["dashboard", "diagnostics"],
+    ms: DESCENT_MS,
+    cues: CUES,
+    begin() {
+      [scene, path, chain] = [window.houstonScene, window.houstonPath, window.houstonChain];
+      earth = document.querySelectorAll(".scene canvas");
+      build();
+      path.svg.style.visibility = "hidden";
+    },
+    draw,
+    finish() {
+      svg.remove();
+      path.svg.style.visibility = "";
+      for (const canvas of earth) canvas.style.opacity = canvas.style.transform = "";
+    },
   });
-
-  const load = async () => {
-    const page = await pages.fetchPage("/diagnostics");
-    const embedded = document.importNode(page.querySelector(".diag-layout"), true);
-    embedded.classList.add("is-embedded");
-    embedded.inert = true;
-    topbar.appendChild(document.importNode(page.getElementById("diag-range"), true)).inert = true;
-    hero.appendChild(embedded);
-    main = embedded;
-    for (const src of SCRIPTS) await pages.loadScript(src);
-    chain = window.houstonChain;
-    build();
-  };
-
-  const setInert = (inert) => {
-    main.inert = inert;
-    topbar.querySelector(".range-bar").inert = inert;
-  };
-
-  const arrive = () => {
-    root.classList.remove("is-moving", "is-descending");
-    root.classList.add("is-diagnostics");
-    setInert(false);
-  };
-
-  const finish = () => {
-    root.classList.remove("is-moving", "is-descending", "to-diagnostics", "diagnostics-in");
-    for (const canvas of earth) canvas.style.opacity = canvas.style.transform = "";
-    if (main) main.classList.remove("is-shown");
-    scene.release();
-    pages.done();
-  };
-
-  const go = async () => {
-    const turn = ++turns;
-    track.forward = true;
-    if (track.progress === 0) {
-      await pages.goToTop(() => root.classList.add("to-diagnostics"));
-      if (turn !== turns) return;
-      root.classList.add("is-moving", "to-diagnostics");
-      if (!(await pages.ready("/diagnostics")) || turn !== turns) return;
-      main.style.setProperty("--bar", `${topbar.getBoundingClientRect().height}px`);
-      main.classList.add("is-shown");
-      root.classList.add("is-descending");
-      scene.hold();
-    }
-    shared.publish("page", "diagnostics");
-    draw(track.progress);
-    track.start();
-  };
-
-  const back = async () => {
-    const turn = ++turns;
-    track.forward = false;
-    shared.publish("page", "dashboard");
-    if (track.progress === 0) return finish();
-    if (root.classList.contains("is-diagnostics")) {
-      await pages.goToTop();
-      if (turn !== turns) return;
-      setInert(true);
-      root.classList.remove("is-diagnostics", "diagnostics-in");
-      root.classList.add("is-moving", "is-descending");
-      main.style.setProperty("--bar", `${topbar.getBoundingClientRect().height}px`);
-      scene.refresh();
-      draw(track.progress);
-    }
-    track.start();
-  };
-
-  pages.add("/diagnostics", { load, go, back });
 })();

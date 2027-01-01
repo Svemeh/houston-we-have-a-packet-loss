@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-page="diagnostics" data-panels="diagnostics" data-dock="none">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,83 +9,91 @@
   <link rel="preload" href="/vendor/jost.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <script src="/feed.js" defer></script>
+  <script src="/earth.js" defer></script>
+  <script src="/pages.js" defer></script>
   <script src="/segments.js" defer></script>
   <script src="/diagnostics.js" defer></script>
   <script src="/handovers.js" defer></script>
+  <script src="/flight.js" defer></script>
+  <script src="/descent.js" defer></script>
+  <script src="/ascent.js" defer></script>
 </head>
 
-<body class="diag-page">
-  <header class="topbar">
-    <a class="wordmark" href="/" aria-label="Houston, We Have a Packet Loss">
-      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 0h3v18H2zM13 0h3v18h-3zM2 7.5h14v3H2z"/></svg>
-      <span>Houston</span>
-    </a>
-    <nav class="pages" aria-label="Pages">
-      <a href="/">Dashboard</a>
-      <a href="/sky">Sky</a>
-      <a href="/diagnostics" aria-current="page">Diagnostics</a>
-    </nav>
-    <div class="range-bar" id="diag-range" role="group" aria-label="Time range"></div>
-  </header>
+<body>
+  <div class="hero" id="hero">
+    <header class="topbar">
+      <a class="wordmark" href="/" aria-label="Houston, We Have a Packet Loss">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 0h3v18H2zM13 0h3v18h-3zM2 7.5h14v3H2z"/></svg>
+        <span>Houston</span>
+      </a>
+      <nav class="pages" aria-label="Pages">
+        <a href="/">Dashboard</a>
+        <a href="/sky">Sky</a>
+        <a href="/diagnostics" aria-current="page">Diagnostics</a>
+      </nav>
+      <div class="range-bar" id="diag-range" data-of="diagnostics" role="group" aria-label="Time range"></div>
+    </header>
+    <div class="dock" aria-hidden="true"></div>
 
-  <main class="diag-layout">
-    <section class="slab scope">
-      <div class="scope-head">
-        <h2>Where it breaks</h2>
-        <span class="scope-range-label" id="chain-status">—</span>
-      </div>
-      <div class="chain-scroll">
-        <svg class="diag-chain" id="chain" viewBox="0 0 860 250" role="img" aria-label="Path from this machine through router, dish, satellite and Starlink PoP to 1.1.1.1 and 8.8.8.8, with the failing segment in red"></svg>
-      </div>
-
-      <div class="scope-head diag-sub">
-        <h3 class="label">First failing segment</h3>
-        <span class="scope-range-label" id="strip-range"></span>
-      </div>
-      <canvas class="diag-strip" id="strip" aria-label="Lost seconds coloured by the first segment that failed"></canvas>
-      <div class="diag-legend" id="strip-legend"></div>
-      <div class="diag-legend" id="pair-compare"></div>
-      <div class="diag-hover tabular-num" id="hover-readout">Hover the strip or a lane. Click the strip to pin a moment.</div>
-    </section>
-
-    <section class="slab scope" id="lanes">
-      <div class="scope-head">
-        <h2>Per hop</h2>
-        <span class="scope-range-label">round trip and lost seconds</span>
-      </div>
-      <div id="lane-list"></div>
-    </section>
-
-    <section class="slab scope" id="handovers">
-      <div class="scope-head">
-        <h2>Handovers</h2>
-        <span class="scope-range-label" id="handover-stats">—</span>
-      </div>
-      <div class="diag-legend is-lead" id="handover-split" hidden></div>
-      <div class="handover-grid">
-        <div>
-          <div class="scope-head diag-sub">
-            <h3 class="label">Where in the 15 s slot</h3>
-            <span class="scope-range-label" id="slot-range"></span>
-          </div>
-          <canvas class="handover-chart" id="slot-chart" aria-label="Share of seconds lost at each second of the 15 second satellite slot"></canvas>
-          <div class="diag-legend" id="slot-legend"></div>
+    <main class="diag-layout" data-of="diagnostics">
+      <section class="slab scope">
+        <div class="scope-head">
+          <h2>Where it breaks</h2>
+          <span class="scope-range-label" id="chain-status">—</span>
         </div>
-        <div>
-          <div class="scope-head diag-sub">
-            <h3 class="label">Around the handover</h3>
-            <span class="handover-nav tabular-num">
-              <button type="button" class="range-button" id="burst-prev" aria-label="Previous burst">‹</button>
-              <span class="scope-range-label" id="burst-label"></span>
-              <button type="button" class="range-button" id="burst-next" aria-label="Next burst">›</button>
-            </span>
-          </div>
-          <canvas class="handover-chart" id="burst-chart" aria-label="Round-trip times of one 20 ms probe burst against the usual band"></canvas>
-          <canvas class="handover-loss" id="burst-loss" aria-label="How often each probe of the burst was lost"></canvas>
-          <div class="diag-legend" id="burst-legend"></div>
+        <div class="chain-scroll">
+          <svg class="diag-chain" id="chain" viewBox="0 0 860 250" role="img" aria-label="Path from this machine through router, dish, satellite and Starlink PoP to 1.1.1.1 and 8.8.8.8, with the failing segment in red"></svg>
         </div>
-      </div>
-    </section>
-  </main>
+
+        <div class="scope-head diag-sub">
+          <h3 class="label">First failing segment</h3>
+          <span class="scope-range-label" id="strip-range"></span>
+        </div>
+        <canvas class="diag-strip" id="strip" aria-label="Lost seconds coloured by the first segment that failed"></canvas>
+        <div class="diag-legend" id="strip-legend"></div>
+        <div class="diag-legend" id="pair-compare"></div>
+        <div class="diag-hover tabular-num" id="hover-readout">Hover the strip or a lane. Click the strip to pin a moment.</div>
+      </section>
+
+      <section class="slab scope" id="lanes">
+        <div class="scope-head">
+          <h2>Per hop</h2>
+          <span class="scope-range-label">round trip and lost seconds</span>
+        </div>
+        <div id="lane-list"></div>
+      </section>
+
+      <section class="slab scope" id="handovers">
+        <div class="scope-head">
+          <h2>Handovers</h2>
+          <span class="scope-range-label" id="handover-stats">—</span>
+        </div>
+        <div class="diag-legend is-lead" id="handover-split" hidden></div>
+        <div class="handover-grid">
+          <div>
+            <div class="scope-head diag-sub">
+              <h3 class="label">Where in the 15 s slot</h3>
+              <span class="scope-range-label" id="slot-range"></span>
+            </div>
+            <canvas class="handover-chart" id="slot-chart" aria-label="Share of seconds lost at each second of the 15 second satellite slot"></canvas>
+            <div class="diag-legend" id="slot-legend"></div>
+          </div>
+          <div>
+            <div class="scope-head diag-sub">
+              <h3 class="label">Around the handover</h3>
+              <span class="handover-nav tabular-num">
+                <button type="button" class="range-button" id="burst-prev" aria-label="Previous burst">‹</button>
+                <span class="scope-range-label" id="burst-label"></span>
+                <button type="button" class="range-button" id="burst-next" aria-label="Next burst">›</button>
+              </span>
+            </div>
+            <canvas class="handover-chart" id="burst-chart" aria-label="Round-trip times of one 20 ms probe burst against the usual band"></canvas>
+            <canvas class="handover-loss" id="burst-loss" aria-label="How often each probe of the burst was lost"></canvas>
+            <div class="diag-legend" id="burst-legend"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
 </body>
 </html>

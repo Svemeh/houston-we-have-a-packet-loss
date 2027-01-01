@@ -4,10 +4,7 @@
   const WORLD_URL = "/vendor/world-50m.json";
   const DAY_URL = "/vendor/earth-day.jpg";
   const NIGHT_URL = "/vendor/earth-night.jpg";
-  const CONSTELLATION_URL = "/constellation";
   const CONSTELLATION_REFRESH_MS = 60000; // fresh SGP4 states every minute; circular orbits in between are off by well under 1 km
-  const SCENE_EARTH_RADIUS_KM = 6371; // the drawn sphere; altitude is scaled against it
-  const EARTH_ROTATION_RAD_S = 7.2921158553e-5;
   const IDLE_FRAME_MS = 100; // about 10 fps unless the view is moving
   const PULSE_FRAME_MS = 33; // about 30 fps while the beam pulse runs
   const PULSE_PERIOD_MS = 1400; // one trip from dish to satellite
@@ -35,8 +32,10 @@
   const FAST_EASE = 0.2;
   const DEG = Math.PI / 180;
 
+  const root = document.documentElement;
   const stage = document.getElementById("globe-stage");
   const canvas = document.getElementById("globe-canvas");
+  const layout = document.querySelector(".sky-layout");
   if (!stage || !canvas) return;
 
   const ui = {
@@ -54,7 +53,8 @@
     if (element && element.textContent !== text) element.textContent = text;
   };
 
-  const shared = (window.houstonSky = window.houstonSky || {});
+  const shared = window.houstonSky;
+  const { earth } = shared, { LOOK } = earth;
   const { ecefToGeodetic } = shared.geo;
   let observer = null;
 
@@ -81,7 +81,13 @@
     kick();
   }
 
-  if (!renderer) return;
+  const sky = window.houstonPages.sky;
+  if (!renderer) {
+    sky.load = async () => {
+      throw new Error("the sky needs WebGL");
+    };
+    return;
+  }
 
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x000000, 0);
@@ -97,17 +103,12 @@
   };
   const sceneFromEcef = (x, y, z, out) => {
     const g = ecefToGeodetic(x, y, z);
-    return sceneFromLatLon(g.lat, g.lon, 1 + g.height / SCENE_EARTH_RADIUS_KM, out);
+    return sceneFromLatLon(g.lat, g.lon, 1 + g.height / earth.RADIUS_KM, out);
   };
+  // A direction in the server's axes, in the scene's.
+  const sceneAxis = ([x, y, z], out = new THREE.Vector3()) => out.set(x, z, -y);
 
-  // Rough solar position; only drives the day/night shading.
-  const sunDirection = (ms) => {
-    const date = new Date(ms);
-    const day = (ms - Date.UTC(date.getUTCFullYear(), 0, 0)) / 86400000;
-    const declination = -23.44 * Math.cos(((2 * Math.PI) / 365) * (day + 10));
-    const hours = date.getUTCHours() + date.getUTCMinutes() / 60;
-    return sceneFromLatLon(declination, -(hours - 12) * 15, 1).normalize();
-  };
+  const channels = ([r, g, b]) => new THREE.Color(r / 255, g / 255, b / 255);
 
   // The dashboard's dotted Earth (drawGround in scene.js), so a flight can start from exactly that picture.
   // Finds the nearest dot on the rings around the dish and draws it as a square of screen pixels.
@@ -158,15 +159,15 @@
       viewRight: { value: new THREE.Vector3() },
       viewToward: { value: new THREE.Vector3() },
       radiusPx: { value: 1 },
-      pixelRatio: { value: 1 },
+      pixelRatio: { value: renderer.getPixelRatio() },
       spacing: { value: 1 },
-      landDot: { value: 1 },
-      seaDot: { value: 1 },
-      core: { value: new THREE.Color() },
-      edge: { value: new THREE.Color() },
-      sea: { value: new THREE.Color() },
-      land: { value: new THREE.Color() },
-      lights: { value: new THREE.Color() },
+      landDot: { value: LOOK.landDotPx },
+      seaDot: { value: LOOK.seaDotPx },
+      core: { value: new THREE.Color(LOOK.earthCore) },
+      edge: { value: new THREE.Color(LOOK.earthEdge) },
+      sea: { value: channels(LOOK.sea) },
+      land: { value: channels(LOOK.land) },
+      lights: { value: channels(LOOK.lights) },
     },
     vertexShader:
       "varying vec2 vUv; varying vec3 vN; void main(){ vUv=uv; vN=normalize((modelMatrix*vec4(normal,0.0)).xyz); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
@@ -198,11 +199,11 @@
       strength: { value: 0 },
       stretch: { value: 1 }, // turns distance on the sheet into distance from the Earth's edge on screen
       radiusPx: { value: 1 },
-      thickness: { value: 0.05 },
+      thickness: { value: LOOK.glowThickness },
       sunUp: { value: 0 },
       sunRight: { value: 0 },
-      night: { value: new THREE.Color() },
-      day: { value: new THREE.Color() },
+      night: { value: channels(LOOK.nightGlow) },
+      day: { value: channels(LOOK.dayGlow) },
     },
     transparent: true,
     depthTest: false,
@@ -290,82 +291,36 @@
   overheadCloud.material.color.set(DRAWN_SATELLITE.overheadColour);
   overheadCloud.visible = false;
 
-  // Each satellite as a circle in its orbital plane, re-anchored to SGP4 every refresh.
-  let constellation = null;
+  let satellites = null;
+  let satellitesAt = 0; // when they were loaded
   let selectedName = "";
   let lastPositions = 0;
+  let cloud = null; // their places in the scene, as the graphics card gets them
 
-  const applyConstellation = (payload) => {
-    const rows = payload.satellites || [];
-    const n = rows.length;
-    const next = {
-      t0: Date.parse(payload.timestamp),
-      theta0: payload.theta_g_rad,
-      names: new Array(n),
-      ids: new Int32Array(n),
-      radius: new Float64Array(n),
-      rate: new Float64Array(n),
-      u1: new Float64Array(n * 3),
-      u2: new Float64Array(n * 3),
-      index: new Map(),
-      scene: new Float32Array(n * 3),
-    };
-    rows.forEach(([name, id, x, y, z, vx, vy, vz], i) => {
-      const r = Math.hypot(x, y, z);
-      const hx = y * vz - z * vy, hy = z * vx - x * vz, hz = x * vy - y * vx, h = Math.hypot(hx, hy, hz);
-      next.names[i] = name;
-      next.ids[i] = id;
-      next.radius[i] = r;
-      next.rate[i] = h / (r * r);
-      next.u1.set([x / r, y / r, z / r], i * 3);
-      const ax = hy * z - hz * y, ay = hz * x - hx * z, az = hx * y - hy * x, a = Math.hypot(ax, ay, az);
-      next.u2.set([ax / a, ay / a, az / a], i * 3);
-      next.index.set(name, i);
-    });
-    allCloud.geometry.setAttribute("position", new THREE.BufferAttribute(next.scene, 3));
-    constellation = next;
-    lastPositions = 0;
-    markDirty();
-  };
-
-  let constellationLoadedAt = 0;
-  const loadConstellation = async () => {
-    constellationLoadedAt = Date.now();
+  const loadSatellites = async () => {
+    satellitesAt = Date.now();
     try {
-      const response = await fetch(CONSTELLATION_URL, { cache: "no-store" });
-      if (response.ok) applyConstellation(await response.json());
+      satellites = await earth.loadSatellites();
+      cloud = new THREE.BufferAttribute(new Float32Array(satellites.count * 3), 3);
+      allCloud.geometry.setAttribute("position", cloud);
+      lastPositions = 0;
+      markDirty();
     } catch (error) {
       console.warn("constellation fetch failed", error);
     }
   };
 
-  // Earth-fixed position of satellite i at time t, from its circular orbit.
-  const satelliteEcef = (i, t, angle = null) => {
-    const c = constellation;
-    const dt = (t - c.t0) / 1000;
-    const a = angle === null ? c.rate[i] * dt : angle;
-    const cos = Math.cos(a), sin = Math.sin(a), r = c.radius[i], k = i * 3;
-    const X = r * (c.u1[k] * cos + c.u2[k] * sin);
-    const Y = r * (c.u1[k + 1] * cos + c.u2[k + 1] * sin);
-    const Z = r * (c.u1[k + 2] * cos + c.u2[k + 2] * sin);
-    const theta = c.theta0 + EARTH_ROTATION_RAD_S * dt;
-    return [X * Math.cos(theta) + Y * Math.sin(theta), -X * Math.sin(theta) + Y * Math.cos(theta), Z];
-  };
-
   const scratch = new THREE.Vector3();
   const updatePositions = (t) => {
-    if (!constellation) return;
-    const c = constellation;
-    for (let i = 0; i < c.names.length; i++) {
-      sceneFromEcef(...satelliteEcef(i, t), scratch);
-      c.scene[i * 3] = scratch.x;
-      c.scene[i * 3 + 1] = scratch.y;
-      c.scene[i * 3 + 2] = scratch.z;
+    if (!satellites) return;
+    const at = satellites.at(t);
+    for (let k = 0; k < at.length; k += 3) {
+      const { x, y, z } = sceneFromEcef(at[k], at[k + 1], at[k + 2], scratch);
+      cloud.setXYZ(k / 3, x, y, z);
     }
-    allCloud.geometry.attributes.position.needsUpdate = true;
+    cloud.needsUpdate = true;
   };
-  const scenePosition = (i, out = new THREE.Vector3()) =>
-    out.set(constellation.scene[i * 3], constellation.scene[i * 3 + 1], constellation.scene[i * 3 + 2]);
+  const scenePosition = (i, out = new THREE.Vector3()) => out.fromBufferAttribute(cloud, i);
 
   const dish = makePoints(dotTexture(COLOURS.dish), 8);
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(BEAM_RADIUS, BEAM_RADIUS, 1, 8, 1, true), new THREE.MeshBasicMaterial({ color: amber, transparent: true }));
@@ -422,7 +377,7 @@
   };
 
   // Keep the camera outside the satellite shell when it looks at the Earth's centre.
-  const MIN_DISTANCE = 1.25 + 600 / SCENE_EARTH_RADIUS_KM;
+  const MIN_DISTANCE = 1.25 + 600 / earth.RADIUS_KM;
 
   // Distance at which the whole globe fits the narrower side of the panel; zoom 1 is that.
   let freeAspect = 1;
@@ -459,26 +414,27 @@
     camera.lookAt(lookPoint.copy(dishPoint).multiplyScalar(view.focus));
   };
 
-  // ---- Flight from the dashboard ---------------------------------------------
-  // Blends the dashboard's flat side view of the Earth into the camera placed above.
-  // Both are described by how the globe looks: where its centre is, how big it is, how it is turned and how flat.
+  // ---- On the way to and from the other pages -------------------------------
+  // Blends another page's flat view of the Earth into the camera placed above. Both are described by how the globe
+  // looks: where its centre is, how big it is, how it is turned and how flat.
   let flight = null;
   const restTurn = new THREE.Quaternion();
   const placeFlight = () => {
-    const { from, travelled: progress } = flight, { width, height } = size;
-    const blend = (a, b) => a + (b - a) * progress;
+    const { from, travelled } = flight, { width, height } = size;
+    const blend = (a, b) => a + (b - a) * travelled;
     const restDistance = cameraDistance();
     const restRadius = height / 2 / Math.tan((FIELD_OF_VIEW_DEG / 2) * DEG) / Math.sqrt(restDistance ** 2 - 1);
-    const radius = from.radius * (restRadius / from.radius) ** progress;
+    const radius = from.radius * (restRadius / from.radius) ** travelled;
     const distance = 1 / blend(1 / FLAT_DISTANCE, 1 / restDistance);
     restTurn.copy(camera.quaternion);
-    camera.quaternion.copy(from.turn).slerp(restTurn, progress);
+    camera.quaternion.copy(from.turn).slerp(restTurn, travelled);
     camera.position.set(0, 0, distance).applyQuaternion(camera.quaternion);
     camera.fov = (2 * Math.atan(height / 2 / (radius * Math.sqrt(distance ** 2 - 1)))) / DEG;
     camera.near = Math.max(NEAR, distance - 1.6);
     camera.far = distance + 2;
-    camera.setViewOffset(width, height, width / 2 - blend(from.x, (width - covered) / 2), height / 2 - blend(from.y, height / 2), width, height);
+    camera.setViewOffset(width, height, width / 2 - blend(from.x, (width - covered) / 2), height / 2 - blend(from.y - stageTop, height / 2), width, height);
     camera.updateMatrixWorld();
+    flight.zoom = radius / from.radius;
     flight.beamScale = ((restRadius / radius) * restDistance) / BEAM_SCALE_DISTANCE;
 
     const { viewRight, viewUp, viewToward, radiusPx, sun } = earthMaterial.uniforms;
@@ -490,48 +446,38 @@
     glow.material.uniforms.sunRight.value = viewRight.value.dot(sun.value);
   };
 
-  // How far the globe has turned from drawing (photo 0) to photo (1). lines is how much of what the
-  // drawing's own layer still shows (glow, beam, labels) has been taken over by the globe.
-  const dress = (photo, lines) => {
+  // How far the globe has turned from drawing (photo 0) to photo (1), and how much shows of the drawing's glow
+  // and of the link to the serving satellite.
+  const dress = ({ photo, haze, link }) => {
     const drawn = 1 - photo, blend = (a, b) => a + (b - a) * photo;
     earthMaterial.uniforms.drawn.value = drawn;
     rimMaterial.uniforms.strength.value = photo;
     glow.visible = drawn > 0;
-    glow.material.uniforms.strength.value = drawn * lines;
+    glow.material.uniforms.strength.value = drawn * haze;
     for (const material of borderMaterials) material.opacity = material.userData.opacity * photo;
     allCloud.material.size = blend(DRAWN_SATELLITE.size, SATELLITE_DOT_PX);
     allCloud.material.opacity = blend(DRAWN_SATELLITE.opacity, 1);
     overheadCloud.visible = drawn > 0;
     overheadCloud.material.opacity = drawn;
-    for (const part of [dish, beam, pulse, servingMark]) part.material.opacity = lines;
-    ui.tag.style.opacity = lines;
+    for (const part of [dish, beam, pulse, servingMark]) part.material.opacity = link;
+    ui.tag.style.opacity = link;
   };
 
-  // Takes over the drawing's colours and dots, and where they sit on the ground.
-  const learnDrawing = (from) => {
-    const u = earthMaterial.uniforms, { look } = from;
-    const channels = ([r, g, b]) => new THREE.Color(r / 255, g / 255, b / 255);
-    from.turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(sceneAxis(from.right), sceneAxis(from.up), sceneAxis(from.toward)));
-    u.axisRight.value = sceneAxis(from.right);
-    u.axisUp.value = sceneAxis(from.up);
-    u.axisToward.value = sceneAxis(from.toward);
-    u.spacing.value = look.spacingPx / from.radius;
-    u.landDot.value = look.landDotPx;
-    u.seaDot.value = look.seaDotPx;
-    u.pixelRatio.value = renderer.getPixelRatio();
-    u.core.value.set(look.colours.earthCore);
-    u.edge.value.set(look.colours.earthEdge);
-    for (const kind of ["sea", "land", "lights"]) u[kind].value = channels(look.colours[kind]);
-    glow.material.uniforms.thickness.value = look.glowThickness;
-    glow.material.uniforms.night.value = channels(look.colours.nightGlow);
-    glow.material.uniforms.day.value = channels(look.colours.dayGlow);
+  // Learns where a flight starts: how the Earth is turned there, and so where the drawing's dots sit on the ground.
+  const learnStart = (from) => {
+    const { axisRight, axisUp, axisToward, spacing } = earthMaterial.uniforms;
+    sceneAxis(from.right, axisRight.value);
+    sceneAxis(from.up, axisUp.value);
+    sceneAxis(from.toward, axisToward.value);
+    spacing.value = LOOK.dotSpacingPx / from.radius;
+    from.turn = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(axisRight.value, axisUp.value, axisToward.value));
+    from.dish = sceneAxis(earth.axes().up);
 
-    if (!constellation) return;
+    if (!satellites) return;
     updatePositions(Date.now());
-    const up = u.axisUp.value, overhead = [];
-    for (let i = 0; i < constellation.names.length; i++) {
-      scenePosition(i, scratch);
-      if (scratch.dot(up) > 1) overhead.push(scratch.x, scratch.y, scratch.z);
+    const overhead = [];
+    for (let i = 0; i < satellites.count; i++) {
+      if (scenePosition(i, scratch).dot(from.dish) > 1) overhead.push(scratch.x, scratch.y, scratch.z);
     }
     overheadCloud.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(overhead), 3));
   };
@@ -559,32 +505,32 @@
     return disc > 0 && -b - Math.sqrt(disc) < distance;
   };
 
+  // Where a point in the scene is on the stage, in pixels.
+  const onStage = (point) => {
+    const { x, y, z } = point.clone().project(camera);
+    return { x: ((x + 1) / 2) * size.width, y: ((1 - y) / 2) * size.height, z };
+  };
+
   const placeTag = (tag, point, text) => {
-    const projected = point.clone().project(camera);
-    const rect = stage.getBoundingClientRect();
-    tag.hidden = behindEarth(point) || projected.z > 1;
-    tag.style.left = `${((projected.x + 1) / 2) * rect.width}px`;
-    tag.style.top = `${((1 - projected.y) / 2) * rect.height}px`;
+    const { x, y, z } = onStage(point);
+    tag.hidden = behindEarth(point) || z > 1;
+    tag.style.left = `${x}px`;
+    tag.style.top = `${y}px`;
     setText(tag, text);
   };
 
   const pick = (clientX, clientY) => {
-    if (!constellation) return;
+    if (!satellites) return;
     const rect = stage.getBoundingClientRect();
-    const point = new THREE.Vector3();
     let best = -1, bestDistance = PICK_RADIUS_PX;
-    for (let i = 0; i < constellation.names.length; i++) {
-      scenePosition(i, point).project(camera);
-      if (point.z > 1) continue;
-      const dx = ((point.x + 1) / 2) * rect.width + rect.left - clientX;
-      const dy = ((1 - point.y) / 2) * rect.height + rect.top - clientY;
-      const distance = Math.hypot(dx, dy);
-      if (distance < bestDistance && !behindEarth(scenePosition(i))) {
-        best = i;
-        bestDistance = distance;
-      }
+    for (let i = 0; i < satellites.count; i++) {
+      const point = scenePosition(i, scratch), { x, y, z } = onStage(point);
+      const distance = Math.hypot(x + rect.left - clientX, y + rect.top - clientY);
+      if (z > 1 || distance >= bestDistance || behindEarth(point)) continue;
+      best = i;
+      bestDistance = distance;
     }
-    selectedName = best >= 0 ? constellation.names[best] : "";
+    selectedName = best >= 0 ? satellites.names[best] : "";
     markDirty();
   };
 
@@ -726,7 +672,7 @@
 
   const updateServing = () => {
     const object = shared.servingObject();
-    const i = object && constellation ? constellation.index.get(object.name) : undefined;
+    const i = object && satellites ? satellites.index.get(object.name) : undefined;
     const show = Boolean(observer && i !== undefined);
     for (const part of servingParts) part.visible = show;
     if (!show) {
@@ -749,7 +695,7 @@
   };
 
   const updateSelection = (t) => {
-    const i = constellation && selectedName ? constellation.index.get(selectedName) : undefined;
+    const i = satellites && selectedName ? satellites.index.get(selectedName) : undefined;
     const show = i !== undefined;
     selectedMark.visible = orbit.visible = show;
     if (ui.pick) ui.pick.hidden = !show;
@@ -757,29 +703,24 @@
       if (ui.pickTag) ui.pickTag.hidden = true;
       return;
     }
-    const c = constellation;
     const satellite = scenePosition(i);
     selectedMark.position.copy(satellite);
     const ring = [];
     for (let k = 0; k <= ORBIT_POINTS; k++) {
-      ring.push(sceneFromEcef(...satelliteEcef(i, t, (2 * Math.PI * k) / ORBIT_POINTS), new THREE.Vector3()));
+      ring.push(sceneFromEcef(...satellites.along(i, t, (2 * Math.PI * k) / ORBIT_POINTS), new THREE.Vector3()));
     }
     orbit.geometry.dispose();
     orbit.geometry = new THREE.BufferGeometry().setFromPoints(ring);
 
-    const k = i * 3;
-    const normalZ = c.u1[k] * c.u2[k + 1] - c.u1[k + 1] * c.u2[k];
-    const inclination = Math.acos(Math.max(-1, Math.min(1, normalZ))) / DEG;
-    const height = ecefToGeodetic(...satelliteEcef(i, t)).height;
-    const periodMin = (2 * Math.PI) / c.rate[i] / 60;
-    setText(ui.pickName, c.names[i]);
-    setText(ui.pickDetail, `NORAD ${c.ids[i]}, ${Math.round(height)} km high\n${inclination.toFixed(1)}° inclination, ${periodMin.toFixed(1)} min per orbit`);
-    if (ui.pickTag) placeTag(ui.pickTag, satellite, c.names[i]);
+    const height = (satellite.length() - 1) * earth.RADIUS_KM, periodMin = (2 * Math.PI) / satellites.rate[i] / 60;
+    setText(ui.pickName, selectedName);
+    setText(ui.pickDetail, `NORAD ${satellites.ids[i]}, ${Math.round(height)} km high\n${satellites.inclinationDeg(i).toFixed(1)}° inclination, ${periodMin.toFixed(1)} min per orbit`);
+    if (ui.pickTag) placeTag(ui.pickTag, satellite, selectedName);
   };
 
   const draw = (now) => {
     const t = Date.now();
-    earthMaterial.uniforms.sun.value.copy(sunDirection(t));
+    sceneAxis(earth.sun(t), earthMaterial.uniforms.sun.value);
     if (observer) sceneFromLatLon(observer.lat, observer.lon, 1.0015, dish.position);
     dish.visible = Boolean(observer);
     if (target) {
@@ -810,11 +751,11 @@
       lastPositions = now;
       updatePositions(t);
       updateSelection(t);
-    } else if (selectedName && ui.pickTag && constellation && constellation.index.has(selectedName)) {
-      placeTag(ui.pickTag, scenePosition(constellation.index.get(selectedName)), selectedName);
+    } else if (selectedName && ui.pickTag && satellites && satellites.index.has(selectedName)) {
+      placeTag(ui.pickTag, scenePosition(satellites.index.get(selectedName)), selectedName);
     }
     updateServing();
-    setText(ui.caption, constellation ? `${constellation.names.length.toLocaleString("en-US")} satellites at true altitude` : "Loading satellites");
+    setText(ui.caption, satellites ? `${satellites.count.toLocaleString("en-US")} satellites at true altitude` : "Loading satellites");
     renderer.render(scene, camera);
   };
 
@@ -822,18 +763,17 @@
   let covered = 0;
   let size = { width: 1, height: 1 };
   const resize = () => {
-    const rect = stage.getBoundingClientRect(), readout = document.querySelector(".sky-layout .readout");
-    const dock = readout ? readout.getBoundingClientRect() : null;
-    covered = dock && dock.top < rect.bottom && dock.left < rect.right ? rect.right - dock.left : 0;
-    size = { width: rect.width, height: rect.height };
-    renderer.setSize(rect.width, rect.height, false);
-    camera.aspect = rect.width / Math.max(1, rect.height);
-    freeAspect = (rect.width - covered) / Math.max(1, rect.height);
-    camera.setViewOffset(rect.width, rect.height, covered / 2, 0, rect.width, rect.height);
+    const readout = layout.querySelector(".readout");
+    size = { width: stage.clientWidth, height: stage.clientHeight };
+    covered = readout.offsetTop < stage.offsetHeight ? layout.clientWidth - readout.offsetLeft : 0;
+    renderer.setSize(size.width, size.height, false);
+    camera.aspect = size.width / Math.max(1, size.height);
+    freeAspect = (size.width - covered) / Math.max(1, size.height);
+    camera.setViewOffset(size.width, size.height, covered / 2, 0, size.width, size.height);
     markDirty();
   };
 
-  let awake = true;
+  let awake = root.dataset.page === "sky";
   let onScreen = true;
   let frameRequest = 0;
   let lastFrame = 0;
@@ -866,57 +806,77 @@
     if (moved) applyLocation(event.detail);
   });
   if (shared.location) applyLocation(shared.location);
-  const constellationLoaded = loadConstellation();
+  const satellitesLoaded = loadSatellites();
   setInterval(() => {
-    if (awake) loadConstellation();
+    if (awake) loadSatellites();
   }, CONSTELLATION_REFRESH_MS);
   resize();
   placeCamera();
 
-  // ECEF to scene axes, see sceneFromLatLon.
-  const sceneAxis = ([x, y, z]) => new THREE.Vector3(x, z, -y);
+  // The whole globe over the dish, which is where every move starts and ends.
+  const wholeGlobe = () => ({ ...(observer ? globeOverDish() : {}), focus: 0 });
+  let stageTop = 0; // in the hero
+  let scrollbar = 0;
 
-  // How flight.js drives the globe when the dashboard opens it.
-  window.houstonGlobe = {
-    ready: Promise.all([mapLoaded, constellationLoaded]),
-    // The land and city-light mask the drawing is made from.
-    loadMask: async (url) => {
-      const mask = await loadTexture(url);
+  Object.assign(sky, {
+    load: async () => {
+      const [mask] = await Promise.all([loadTexture(LOOK.maskUrl), mapLoaded, satellitesLoaded]);
       mask.minFilter = mask.magFilter = THREE.NearestFilter;
       mask.generateMipmaps = false;
       earthMaterial.uniforms.mask.value = mask;
+      // Gets everything onto the graphics card now, not in the first frame of a move.
+      renderer.compile(scene, camera);
+      renderer.initTexture(mask);
+      if (!awake) draw(performance.now());
     },
-    // Draws one frame of the flight. All three run from 0 (the dashboard) to 1 (the globe's own view).
-    fly: (from, { travelled, photo, lines }) => {
-      if (!from.turn) learnDrawing(from);
-      flight = { from, travelled, beamScale: 1 };
-      dress(photo, lines);
-      draw(performance.now());
-    },
-    land: () => {
-      flight = null;
-      dress(1, 1);
-      camera.fov = FIELD_OF_VIEW_DEG;
-      camera.near = NEAR;
-      camera.far = FAR;
-      resize();
-    },
-    // Back to the whole globe, which is where every flight starts and ends.
-    settle: () => {
-      if (view.focus <= 0 && !target) return Promise.resolve();
+    leave: () => {
+      if (view.focus <= 0 && !target) return null;
       ease = FAST_EASE;
-      moveTo({ ...(observer ? globeOverDish() : {}), focus: 0 }, true);
+      moveTo(wholeGlobe(), true);
       return new Promise((resolve) => (settled = resolve));
     },
-    reset: () => {
-      selectedName = "";
-      moveTo({ ...(observer ? globeOverDish() : {}), focus: 0 }, false);
-    },
-    wake: () => {
+    start: (here) => {
+      if (!here) {
+        shared.moveReadout("sky");
+        selectedName = "";
+        moveTo(wholeGlobe(), false);
+        if (Date.now() - satellitesAt > CONSTELLATION_REFRESH_MS) loadSatellites();
+      }
       awake = true;
-      if (Date.now() - constellationLoadedAt > CONSTELLATION_REFRESH_MS) loadConstellation();
-      kick();
+      stageTop = layout.offsetTop;
+      stage.style.setProperty("--hero", `${layout.parentElement.offsetHeight}px`);
+      // The sky has no scrollbar. Its room closes little by little, so the page does not jump sideways.
+      scrollbar = window.innerWidth - root.clientWidth;
+      root.classList.add("is-unscrolled");
+      document.body.style.paddingRight = `${scrollbar}px`;
     },
-    sleep: () => (awake = false),
-  };
+    // Draws one frame on the way from another page's view of the Earth to the globe's own. from says where the Earth is
+    // in the hero (x, y, radius) and how it is turned (up, right, toward). Everything else runs from 0 to 1. Returns how
+    // much the Earth has been scaled, and where the dish and the serving satellite are in the hero.
+    fly: (from, { travelled, shown, ...look }) => {
+      if (!from.turn) learnStart(from);
+      flight = { from, travelled };
+      dress(look);
+      draw(performance.now());
+      stage.parentElement.style.opacity = shown;
+      stage.style.setProperty("--ground-fade", 1 - look.photo);
+      stage.style.setProperty("--travelled", travelled);
+      document.body.style.paddingRight = `${scrollbar * (1 - travelled)}px`;
+      const inHero = (point) => {
+        const { x, y } = onStage(point);
+        return { x, y: y + stageTop };
+      };
+      return { zoom: flight.zoom, dish: inHero(from.dish), satellite: servingMark.visible ? inHero(servingMark.position) : null };
+    },
+    stop: (here) => {
+      root.classList.remove("is-unscrolled");
+      document.body.style.paddingRight = "";
+      awake = here;
+      flight = null;
+      if (!here) return;
+      dress({ photo: 1, haze: 1, link: 1 });
+      Object.assign(camera, { fov: FIELD_OF_VIEW_DEG, near: NEAR, far: FAR });
+      resize();
+    },
+  });
 })();

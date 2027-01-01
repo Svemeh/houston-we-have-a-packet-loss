@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-page="sky" data-panels="sky" data-dock="satellite">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,84 +9,92 @@
   <link rel="preload" href="/vendor/jost.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <script src="/feed.js" defer></script>
+  <script src="/earth.js" defer></script>
+  <script src="/pages.js" defer></script>
   <script src="/vendor/three.min.js" defer></script>
   <script src="/vendor/topojson-client.min.js" defer></script>
   <script src="/readout.js" defer></script>
   <script src="/globe.js" defer></script>
+  <script src="/flight.js" defer></script>
+  <script src="/descent.js" defer></script>
+  <script src="/ascent.js" defer></script>
 </head>
 
-<body class="sky-page">
-  <header class="topbar">
-    <a class="wordmark" href="/" aria-label="Houston, We Have a Packet Loss">
-      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 0h3v18H2zM13 0h3v18h-3zM2 7.5h14v3H2z"/></svg>
-      <span>Houston</span>
-    </a>
-    <nav class="pages" aria-label="Pages">
-      <a href="/">Dashboard</a>
-      <a href="/sky" aria-current="page">Sky</a>
-      <a href="/diagnostics">Diagnostics</a>
-    </nav>
-    <span class="topbar-note stage-hint">Drag to turn, ctrl + scroll to zoom, click a satellite, Esc to clear</span>
-  </header>
+<body>
+  <div class="hero" id="hero">
+    <header class="topbar">
+      <a class="wordmark" href="/" aria-label="Houston, We Have a Packet Loss">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 0h3v18H2zM13 0h3v18h-3zM2 7.5h14v3H2z"/></svg>
+        <span>Houston</span>
+      </a>
+      <nav class="pages" aria-label="Pages">
+        <a href="/">Dashboard</a>
+        <a href="/sky" aria-current="page">Sky</a>
+        <a href="/diagnostics">Diagnostics</a>
+      </nav>
+      <span class="stage-hint" data-of="sky">Drag to turn, ctrl + scroll to zoom, click a satellite, Esc to clear</span>
+    </header>
+    <div class="dock" data-holds="satellite" aria-hidden="true"></div>
 
-  <main class="sky-layout">
-    <div class="stage-column">
-      <div class="stage" id="globe-stage">
-        <canvas id="globe-canvas" aria-label="Earth with every Starlink satellite, the dish and a beam to the serving satellite"></canvas>
-        <div class="stage-tag is-serving" id="globe-tag" hidden></div>
-        <div class="stage-tag is-pick" id="globe-pick-tag" hidden></div>
-        <canvas class="globe-gimbal" id="globe-gimbal" title="Drag to turn the camera · double-click to reset" aria-label="Camera gimbal"></canvas>
-        <div class="globe-pick" id="globe-pick" hidden>
-          <div class="readout-row">
-            <span class="globe-pick-name" id="globe-pick-name">—</span>
-            <button type="button" class="globe-pick-close" id="globe-pick-close" aria-label="Clear selection">×</button>
+    <main class="sky-layout" data-of="sky">
+      <div class="stage-column">
+        <div class="stage" id="globe-stage">
+          <canvas id="globe-canvas" aria-label="Earth with every Starlink satellite, the dish and a beam to the serving satellite"></canvas>
+          <div class="stage-tag is-serving" id="globe-tag" hidden></div>
+          <div class="stage-tag is-pick" id="globe-pick-tag" hidden></div>
+          <canvas class="globe-gimbal" id="globe-gimbal" title="Drag to turn the camera · double-click to reset" aria-label="Camera gimbal"></canvas>
+          <div class="globe-pick" id="globe-pick" hidden>
+            <div class="readout-row">
+              <span class="globe-pick-name" id="globe-pick-name">—</span>
+              <button type="button" class="globe-pick-close" id="globe-pick-close" aria-label="Clear selection">×</button>
+            </div>
+            <div class="globe-pick-detail" id="globe-pick-detail"></div>
           </div>
-          <div class="globe-pick-detail" id="globe-pick-detail"></div>
+        </div>
+        <div class="stage-under">
+          <div class="stage-caption" id="globe-caption"></div>
+          <div class="view-buttons">
+            <button type="button" class="icon-button" id="globe-view-globe" title="Whole globe" aria-label="Show the whole globe">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7.5h14M5 16.5h14"/></svg>
+            </button>
+            <button type="button" class="icon-button" id="globe-view-dish" title="Zoom to the dish" aria-label="Zoom in on the dish">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13.5l9-5.5 2.5 4-9 5.5z"/><path d="M10.5 15.5L12 21M8.5 21h7"/><path d="M15.5 5.5a3 3 0 0 1 3 3M16.5 2.5a6 6 0 0 1 5 5"/></svg>
+            </button>
+          </div>
         </div>
       </div>
-      <div class="stage-under">
-        <div class="stage-caption" id="globe-caption"></div>
-        <div class="view-buttons">
-          <button type="button" class="icon-button" id="globe-view-globe" title="Whole globe" aria-label="Show the whole globe">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7.5h14M5 16.5h14"/></svg>
-          </button>
-          <button type="button" class="icon-button" id="globe-view-dish" title="Zoom to the dish" aria-label="Zoom in on the dish">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13.5l9-5.5 2.5 4-9 5.5z"/><path d="M10.5 15.5L12 21M8.5 21h7"/><path d="M15.5 5.5a3 3 0 0 1 3 3M16.5 2.5a6 6 0 0 1 5 5"/></svg>
-          </button>
-        </div>
-      </div>
-    </div>
-    <section class="readout" id="readout">
-      <div class="readout-row">
-        <h3 class="label">Serving satellite</h3>
-        <span class="readout-pill" id="readout-status">—</span>
-      </div>
-      <div>
-        <div class="readout-name" id="readout-name">—</div>
-        <div class="readout-sub" id="readout-sub">waiting for Houston</div>
-      </div>
-      <div class="readout-grid">
-        <div class="readout-cell"><span>Elevation</span><span id="readout-el">—</span></div>
-        <div class="readout-cell"><span>Azimuth</span><span id="readout-az">—</span></div>
-        <div class="readout-cell"><span>Range</span><span id="readout-range">—</span></div>
-        <div class="readout-cell"><span>Altitude</span><span id="readout-height">—</span></div>
-        <div class="readout-cell"><span>Arc fit</span><span id="readout-fit">—</span></div>
-        <div class="readout-cell"><span>One-way</span><span id="readout-one-way">—</span></div>
-      </div>
-      <div class="readout-slot">
+      <section class="readout" id="readout">
         <div class="readout-row">
-          <span class="readout-small" id="readout-slot">Slot</span>
-          <span class="readout-small">Next handover in <span class="readout-next tabular-num" id="readout-next">—</span></span>
+          <h3 class="label">Serving satellite</h3>
+          <span class="readout-pill" id="readout-status">—</span>
         </div>
-        <div class="readout-bar"><i id="readout-bar"></i></div>
-      </div>
-      <div class="readout-last" id="readout-last" hidden>
-        <span class="readout-small" id="readout-last-label">Handover</span>
-        <span class="readout-last-text" id="readout-last-text">—</span>
-        <span class="readout-last-burst" id="readout-last-burst" hidden></span>
-      </div>
-      <div class="readout-foot" id="readout-foot">—</div>
-    </section>
-  </main>
+        <div>
+          <div class="readout-name" id="readout-name">—</div>
+          <div class="readout-sub" id="readout-sub">waiting for Houston</div>
+        </div>
+        <div class="readout-grid">
+          <div class="readout-cell"><span>Elevation</span><span id="readout-el">—</span></div>
+          <div class="readout-cell"><span>Azimuth</span><span id="readout-az">—</span></div>
+          <div class="readout-cell"><span>Range</span><span id="readout-range">—</span></div>
+          <div class="readout-cell"><span>Altitude</span><span id="readout-height">—</span></div>
+          <div class="readout-cell"><span>Arc fit</span><span id="readout-fit">—</span></div>
+          <div class="readout-cell"><span>One-way</span><span id="readout-one-way">—</span></div>
+        </div>
+        <div class="readout-slot">
+          <div class="readout-row">
+            <span class="readout-small" id="readout-slot">Slot</span>
+            <span class="readout-small">Next handover in <span class="readout-next tabular-num" id="readout-next">—</span></span>
+          </div>
+          <div class="readout-bar"><i id="readout-bar"></i></div>
+        </div>
+        <div class="readout-last" id="readout-last" hidden>
+          <span class="readout-small" id="readout-last-label">Handover</span>
+          <span class="readout-last-text" id="readout-last-text">—</span>
+          <span class="readout-last-burst" id="readout-last-burst" hidden></span>
+        </div>
+        <div class="readout-foot" id="readout-foot">—</div>
+      </section>
+    </main>
+  </div>
 </body>
 </html>

@@ -38,6 +38,8 @@
   --chart-machine-to-internet-ping: var(--chart-latency);
   --chart-machine-to-internet-loss: var(--chart-packet-loss);
 
+  --bar: 74px; /* height of the top bar */
+  --first-screen: clamp(700px, 100svh, 1240px); /* height of the dashboard above the charts */
   --page-pad: clamp(16px, 2vw, 40px);
   --dock: clamp(320px, 25vw, 440px); /* the panel on the right: incidents on the dashboard, the satellite on the sky page */
   --slab-radius: 16px;
@@ -138,19 +140,27 @@ input:focus-visible {
 
 .topbar {
   position: relative;
-  z-index: 3;
+  z-index: 6;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 16px;
+  height: var(--bar);
   padding: 16px var(--page-pad);
 }
 
-.topbar > :last-child {
+/* Each page has something of its own at the end of the bar. */
+.topbar > [data-of] {
+  grid-area: 1 / 3;
   justify-self: end;
+  transition: opacity 0.3s;
 }
 
-.topbar-note {
+.topbar > .range-bar {
+  margin-block: -4px; /* on a phone it is taller than the rest of its row */
+}
+
+.stage-hint {
   font-size: 13px;
   color: var(--label-dim);
   text-align: right;
@@ -242,11 +252,9 @@ input:focus-visible {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100svh;
-  min-height: 700px;
-  max-height: 1240px;
+  height: var(--first-screen);
   overflow: hidden;
-  background: linear-gradient(var(--space), #081221 46%, var(--ground) 80%);
+  background: linear-gradient(var(--space), #081221 calc(var(--first-screen) * 0.46), var(--ground) calc(var(--first-screen) * 0.8));
 }
 
 .scene,
@@ -277,7 +285,7 @@ input:focus-visible {
 
 .hero-grid {
   position: relative;
-  z-index: 2;
+  z-index: 5;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -347,6 +355,7 @@ input:focus-visible {
 }
 
 .apollo-line {
+  min-height: 1lh; /* keeps its place while the dish's uptime is unknown */
   margin-top: 2px;
   font-size: 14px;
   color: var(--label-dim);
@@ -492,18 +501,23 @@ input:focus-visible {
 }
 
 /* One dot per real ping. */
+.packets {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
 .packet {
   position: absolute;
   left: 0;
   top: 0;
-  z-index: 1;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 0 10px 2px rgba(170, 220, 255, 0.9);
   offset-rotate: 0deg;
-  pointer-events: none;
 }
 
 .packet.is-gone {
@@ -1434,22 +1448,10 @@ footer {
 
 /* ---- Sky page ------------------------------------------------------------ */
 
-.sky-page {
-  display: flex;
-  flex-direction: column;
-  height: 100svh;
-  background: linear-gradient(var(--space), #081221 46%, var(--ground) 80%);
-}
-
-.sky-layout {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-}
-
 .sky-layout .stage-column {
   position: absolute;
   inset: 0;
+  z-index: 2;
 }
 
 .sky-layout .stage {
@@ -1468,6 +1470,7 @@ footer {
   top: 8px;
   right: var(--page-pad);
   bottom: 24px;
+  z-index: 5;
   width: var(--dock);
   padding: 20px;
   background: var(--glass);
@@ -1570,43 +1573,82 @@ footer {
   stroke-linejoin: round;
 }
 
-/* ---- Flight from the dashboard to the sky --------------------------------- */
-/* Pages that still load the normal way fade into each other. */
-@media (prefers-reduced-motion: no-preference) {
-  @view-transition {
-    navigation: auto;
-  }
-}
+/* ---- One tab, three pages -------------------------------------------------- */
+/* Every page marks what is its own with data-of. pages.js brings the others in when they are wanted, and keeps three
+   things on <html>: data-page is the page whose layout is in force ("moving" on the way between two), data-panels the
+   page whose panels are in, and data-dock what the glass on the right holds. */
 
-/* flight.js sets the classes on <html>. "to-sky" clears the dashboard, "dock-sky" changes the right-hand
-   panel over, "sky-arrived" brings the sky's controls, "is-sky" is the settled page. */
-
-.sky-layout.is-embedded {
-  position: absolute;
-  top: var(--bar);
-  left: 0;
-  width: 100vw;
-  height: calc(100svh - var(--bar));
+.is-away {
   visibility: hidden;
 }
 
-.sky-layout.is-embedded.is-shown {
-  visibility: visible;
+/* The other pages lie over the one on show, under the top bar. Fixed, they do not make the page any longer. */
+.sky-layout,
+.diag-layout {
+  position: absolute;
+  top: var(--bar);
+  left: 0;
+  right: 0;
 }
 
-.is-flying {
-  overflow: hidden;
+.sky-layout.is-away,
+.diag-layout.is-away {
+  position: fixed;
 }
 
-.is-moving .hero {
+.sky-layout {
+  width: 100vw;
+  height: calc(100svh - var(--bar));
+}
+
+[data-page="sky"] .sky-layout,
+[data-page="diagnostics"] .diag-layout {
+  position: relative;
+  top: auto;
+  width: auto;
+}
+
+[data-page="moving"] .hero {
   z-index: 1;
   overflow: visible;
 }
 
+[data-page="moving"]:not(.is-unscrolled) .hero {
+  overflow-x: clip;
+}
+
+.is-unscrolled {
+  overflow: hidden;
+}
+
+[data-page="sky"] .hero {
+  height: 100svh;
+  overflow: clip visible;
+}
+
+[data-page="diagnostics"] .hero {
+  height: auto;
+  min-height: 100svh;
+}
+
+:is([data-page="sky"], [data-page="diagnostics"]) .hero-grid {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+:is([data-page="sky"], [data-page="diagnostics"]) .deck {
+  height: 0;
+  padding-block: 0;
+  overflow: hidden;
+}
+
+/* The dashboard's panels. */
 .status,
 .instruments,
-.path-area,
 .incidents,
+.path-area,
+.packets,
 .deck,
 .scene svg {
   transition:
@@ -1614,56 +1656,215 @@ footer {
     opacity 0.35s;
 }
 
-:is(.to-sky, .to-diagnostics) .status {
+html:not([data-panels="dashboard"]) :is(.connection-status, .status, .instruments, .incidents, .path-area, .packets, .deck, .scene svg) {
   opacity: 0;
+}
+
+html:not([data-panels="dashboard"]) .status {
   transform: translateX(-56px);
 }
 
-:is(.to-sky, .to-diagnostics) .instruments,
-:is(.to-sky, .to-diagnostics) .incidents {
-  opacity: 0;
+html:not([data-panels="dashboard"]) :is(.instruments, .incidents) {
   transform: translateY(56px);
 }
 
-:is(.to-sky, .to-diagnostics) .scene svg {
-  opacity: 0;
+html:not([data-panels="dashboard"]) .scene svg {
   transform: translate(40px, -72px);
 }
 
-:is(.to-sky, .to-diagnostics) .path-area,
-:is(.to-sky, .to-diagnostics) .deck {
-  opacity: 0;
-}
-
-.to-sky .packet {
-  visibility: hidden;
-}
-
-.is-embedded .stage-column {
-  z-index: 1;
-}
-
-.is-embedded .readout {
-  z-index: 3;
-}
-
-.is-embedded .readout,
-.is-embedded .globe-gimbal,
-.is-embedded .globe-pick,
-.is-embedded .stage-under {
-  opacity: 0;
+/* The sky's. */
+.sky-layout :is(.readout, .globe-gimbal, .globe-pick, .stage-under) {
   transition: opacity 0.3s;
 }
 
-.sky-arrived .is-embedded .readout,
-.sky-arrived .is-embedded .globe-gimbal,
-.sky-arrived .is-embedded .globe-pick,
-.sky-arrived .is-embedded .stage-under {
-  opacity: 1;
+html:not([data-panels="sky"]) :is(.stage-hint, .sky-layout .readout, .sky-layout .globe-gimbal, .sky-layout .globe-pick, .sky-layout .stage-under) {
+  opacity: 0;
+}
+
+/* The diagnostics'. The first panel comes and goes around the chain, which never leaves the screen, so its glass is a
+   layer of its own. The panels below rise from under it. */
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--space), var(--ground) 420px);
+  transition: opacity 0.6s;
+}
+
+.diag-layout > .slab:first-child {
+  isolation: isolate;
+  background: none;
+  border-color: transparent;
+}
+
+.diag-layout > .slab:first-child::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: inherit;
+}
+
+.diag-layout > .slab + .slab,
+.diag-layout > .slab:first-child::before,
+.diag-layout > .slab:first-child > :not(.chain-scroll) {
+  transition:
+    opacity 0.35s ease-out 0.08s,
+    transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) 0.08s;
+}
+
+html:not([data-panels="diagnostics"]) .hero::before {
+  opacity: 0;
+}
+
+html:not([data-panels="diagnostics"]) :is(.topbar > .range-bar, .diag-layout > .slab + .slab, .diag-layout > .slab:first-child > :not(.chain-scroll)),
+html:not([data-panels="diagnostics"]) .diag-layout > .slab:first-child::before {
+  opacity: 0;
+  transition-delay: 0s;
+}
+
+html:not([data-panels="diagnostics"]) .diag-layout > .slab + .slab {
+  transform: translateY(56px);
+}
+
+html:not([data-panels="diagnostics"]) .diag-layout > .slab:first-child > :not(.chain-scroll) {
+  transform: translateY(20px);
+}
+
+/* Side by side, one glass on the right holds the incidents or the serving satellite. What is in it rises out while
+   the other rises in, and a page that needs neither sends it away. */
+.dock {
+  display: none;
+}
+
+@media (min-width: 1180px) {
+  .dock {
+    display: block;
+    position: absolute;
+    top: calc(var(--bar) + 8px);
+    right: var(--page-pad);
+    z-index: 4;
+    width: var(--dock);
+    height: calc(var(--first-screen) - var(--bar) - 32px);
+    background: var(--glass);
+    border: 1px solid var(--line);
+    border-radius: var(--slab-radius);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  .dock[data-holds="satellite"] {
+    height: calc(100svh - var(--bar) - 32px);
+  }
+  .incidents,
+  .sky-layout .readout {
+    background: none;
+    border-color: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .dock,
+  .incidents,
+  .sky-layout .readout {
+    transition:
+      transform 0.55s cubic-bezier(0.3, 0, 0.2, 1),
+      opacity 0.35s,
+      height 0.5s cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  html[data-dock] :is(.incidents, .sky-layout .readout) {
+    opacity: 1;
+    transform: none;
+  }
+  html[data-dock="none"] :is(.dock, .incidents, .sky-layout .readout) {
+    opacity: 0;
+    transform: translateX(56px);
+    transition-property: transform, opacity;
+  }
+  .incidents > *,
+  .sky-layout .readout > * {
+    transition:
+      opacity 0.24s ease-out,
+      transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  [data-dock="satellite"] .incidents > *,
+  [data-dock="incidents"] .sky-layout .readout > * {
+    opacity: 0;
+  }
+  [data-dock="satellite"] .incidents > * {
+    transform: translateY(-26px);
+  }
+  [data-dock="incidents"] .sky-layout .readout > * {
+    transform: translateY(26px);
+  }
+  /* What comes in waits a little for what goes out, and follows from the top down. */
+  [data-dock="incidents"] .incidents > *,
+  [data-dock="satellite"] .sky-layout .readout > * {
+    transition-duration: 0.36s, 0.6s;
+    transition-delay: calc(60ms + var(--step, 0) * 30ms);
+  }
+  :is(.incidents, .sky-layout .readout) > :nth-child(2) {
+    --step: 1;
+  }
+  :is(.incidents, .sky-layout .readout) > :nth-child(3) {
+    --step: 2;
+  }
+  :is(.incidents, .sky-layout .readout) > :nth-child(4) {
+    --step: 3;
+  }
+  :is(.incidents, .sky-layout .readout) > :nth-child(n + 5) {
+    --step: 4;
+  }
+}
+
+/* What is only there during a move. */
+[data-page="moving"] .sky-layout .readout {
+  overflow: hidden;
+}
+
+[data-page="moving"] .diag-layout .diag-chain {
+  visibility: hidden;
+}
+
+.scene canvas {
+  transform-origin: 0 0;
+}
+
+.descent,
+.ascent {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.descent text {
+  paint-order: stroke;
+  stroke: rgb(5, 10, 18);
+  stroke-width: 3.4px;
+  stroke-linejoin: round;
+}
+
+.ascent svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ascent .diag-chain {
+  right: auto;
+  bottom: auto;
+  min-width: 0;
+  max-height: none;
+  transform-origin: 0 0;
 }
 
 /* The ground fades out below, as in the drawing, until the whole globe is in view. */
-.is-embedded .stage::after {
+.sky-layout .stage::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1675,257 +1876,7 @@ footer {
   pointer-events: none;
 }
 
-.topbar > .connection-status,
-.dashboard-page .stage-hint {
-  grid-area: 1 / 3;
-  justify-self: end;
-  transition: opacity 0.3s;
-}
-
-.dashboard-page .stage-hint {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.is-sky .hero {
-  height: 100svh;
-  min-height: 0;
-  max-height: none;
-  overflow: visible;
-}
-
-:is(.is-sky, .is-diagnostics) .hero-grid {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-
-:is(.is-sky, .is-diagnostics) .scene,
-:is(.is-sky, .is-diagnostics) .path {
-  display: none;
-}
-
-.is-sky .sky-layout.is-embedded {
-  position: relative;
-  top: auto;
-  width: auto;
-  height: auto;
-}
-
-:is(.is-sky, .is-diagnostics) .deck {
-  height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-
-/* Side by side, the right-hand panel stays put. The incidents rise out of it while the satellite rises in. */
-@media (min-width: 1180px) {
-  .to-sky .incidents {
-    opacity: 1;
-    transform: none;
-  }
-  .is-moving .is-embedded .readout {
-    background: none;
-    border-color: transparent;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    overflow: hidden;
-  }
-  .is-embedded .readout {
-    opacity: 1;
-    transition: none;
-  }
-  .incidents > *,
-  .is-embedded .readout > * {
-    transition:
-      opacity 0.24s ease-out,
-      transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
-  }
-  .is-embedded .readout > *,
-  .dock-sky .incidents > * {
-    opacity: 0;
-  }
-  .is-embedded .readout > * {
-    transform: translateY(26px);
-  }
-  .dock-sky .incidents > * {
-    transform: translateY(-26px);
-  }
-  .dock-sky .is-embedded .readout > * {
-    opacity: 1;
-    transform: none;
-  }
-  /* What comes in waits a little for what goes out, and follows from the top down. */
-  .dock-sky .is-embedded .readout > *,
-  html:not(.dock-sky) .incidents > * {
-    transition-duration: 0.36s, 0.6s;
-    transition-delay: calc(60ms + var(--step, 0) * 30ms);
-  }
-  :is(.incidents, .is-embedded .readout) > :nth-child(2) {
-    --step: 1;
-  }
-  :is(.incidents, .is-embedded .readout) > :nth-child(3) {
-    --step: 2;
-  }
-  :is(.incidents, .is-embedded .readout) > :nth-child(4) {
-    --step: 3;
-  }
-  :is(.incidents, .is-embedded .readout) > :nth-child(n + 5) {
-    --step: 4;
-  }
-  .to-sky .connection-status {
-    opacity: 0;
-  }
-  .to-sky .stage-hint {
-    opacity: 1;
-  }
-}
-
-.is-descending .hero {
-  overflow-x: clip;
-}
-
-/* descent.js does the same for the diagnostics. "to-diagnostics" clears the dashboard, "is-descending" shows the path
-   on its way, "diagnostics-in" brings the diagnostics' panels, "is-diagnostics" is the settled page. */
-
-.to-diagnostics .incidents {
-  transform: translateX(56px);
-}
-
-.packet {
-  transition: scale 0.2s;
-}
-
-.to-diagnostics .packet {
-  scale: 0;
-}
-
-/* The diagnostics page's own background, over the dashboard's. */
-.hero::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(var(--space), var(--ground) 420px);
-  opacity: 0;
-  transition: opacity 0.6s;
-}
-
-.to-diagnostics .hero::before {
-  opacity: 1;
-}
-
-.scene canvas {
-  transform-origin: 0 0;
-}
-
-.descent {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.descent text {
-  paint-order: stroke;
-  stroke: rgb(5, 10, 18);
-  stroke-width: 3.4px;
-  stroke-linejoin: round;
-}
-
-.is-descending .descent {
-  visibility: visible;
-}
-
-.is-descending .path,
-.is-descending .diag-chain {
-  visibility: hidden;
-}
-
-.dashboard-page .topbar > .range-bar {
-  grid-area: 1 / 3;
-  justify-self: end;
-  margin-block: -8px; /* keeps the bar from making the dashboard's top bar taller */
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity 0.3s,
-    visibility 0.3s;
-}
-
-.diagnostics-in .topbar > .range-bar {
-  opacity: 1;
-  visibility: visible;
-}
-
-.to-diagnostics .connection-status {
-  opacity: 0;
-}
-
-.diag-layout.is-embedded {
-  position: absolute;
-  top: var(--bar);
-  left: 0;
-  right: 0;
-  visibility: hidden;
-}
-
-.diag-layout.is-embedded.is-shown {
-  visibility: visible;
-}
-
-/* The first panel fades in around the path, the ones below rise from under it. */
-.diag-layout.is-embedded > .slab,
-.diag-layout.is-embedded > .slab:first-child > :not(.chain-scroll) {
-  opacity: 0;
-  transition:
-    opacity 0.35s ease-out,
-    transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-
-.diag-layout.is-embedded > .slab + .slab {
-  transform: translateY(56px);
-}
-
-.diag-layout.is-embedded > .slab:first-child > :not(.chain-scroll) {
-  transform: translateY(20px);
-}
-
-.diagnostics-in .diag-layout.is-embedded > .slab,
-.diagnostics-in .diag-layout.is-embedded > .slab:first-child > :not(.chain-scroll) {
-  opacity: 1;
-  transform: none;
-}
-
-.diagnostics-in .diag-layout.is-embedded > .slab + .slab {
-  transition-delay: 0.12s;
-}
-
-.diagnostics-in .diag-layout.is-embedded > .slab:first-child > .chain-scroll ~ * {
-  transition-delay: 0.08s;
-}
-
-.is-diagnostics .hero {
-  height: auto;
-  min-height: 100svh;
-  max-height: none;
-}
-
-.is-diagnostics .diag-layout.is-embedded {
-  position: relative;
-  top: auto;
-}
-
 /* ---- Diagnostics page ---------------------------------------------------- */
-
-.diag-page {
-  background: linear-gradient(var(--space), var(--ground) 420px);
-}
 
 .diag-layout {
   display: flex;
@@ -2166,7 +2117,7 @@ footer {
 @media (max-width: 1179px) {
   .hero {
     height: auto;
-    max-height: none;
+    min-height: var(--first-screen);
   }
   .hero-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -2196,11 +2147,8 @@ footer {
     border-top: 1px solid var(--line);
     border-left: 0;
   }
-  .sky-page,
-  .is-sky .hero {
-    height: auto;
-  }
-  .sky-layout.is-embedded {
+  [data-page="sky"] .hero,
+  .sky-layout {
     height: auto;
   }
   .sky-layout .stage-column,
@@ -2212,6 +2160,11 @@ footer {
   .sky-layout .stage {
     flex: none;
     height: 68svh;
+  }
+  /* The stage ends above the readout, so an Earth that is still too big for it fades out at the edge. */
+  [data-page="moving"] .sky-layout .stage canvas {
+    -webkit-mask-image: linear-gradient(#000 72%, rgb(0 0 0 / calc((var(--travelled, 1) - 0.97) / 0.03)));
+    mask-image: linear-gradient(#000 72%, rgb(0 0 0 / calc((var(--travelled, 1) - 0.97) / 0.03)));
   }
   .sky-layout .stage-under {
     padding: 0 var(--page-pad);
@@ -2229,7 +2182,10 @@ footer {
     grid-template-columns: 1fr auto;
     row-gap: 12px;
   }
-  .topbar > .connection-status {
+  :root {
+    --bar: 120px;
+  }
+  .topbar > [data-of] {
     grid-column: 2;
   }
   .pages {
@@ -2240,11 +2196,6 @@ footer {
     flex: 1;
     padding: 7px 8px;
     text-align: center;
-  }
-  .topbar > .range-bar,
-  .dashboard-page .topbar > .range-bar {
-    grid-column: 2;
-    grid-row: 1;
   }
   .topbar .range-button {
     padding: 5px 9px;

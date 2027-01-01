@@ -188,6 +188,16 @@
     update();
   };
 
+  // There is one readout. It moves to the page that shows it and leaves that page's empty place where it was.
+  shared.moveReadout = (page) => {
+    const place = document.querySelector(`[data-of="${page}"] .readout:not([id])`);
+    if (!place) return;
+    const mark = document.createComment("");
+    root.replaceWith(mark);
+    place.replaceWith(root);
+    mark.replaceWith(place);
+  };
+
   window.addEventListener("houston:serving", (event) => onServing(event.detail));
   window.addEventListener("houston:sky", update);
   window.addEventListener("houston:location", update);

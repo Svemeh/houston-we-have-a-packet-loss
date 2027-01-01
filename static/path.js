@@ -31,7 +31,7 @@
   const scene = window.houstonScene;
   const shared = (window.houstonSky = window.houstonSky || {});
   const svg = document.getElementById("path");
-  const hero = document.getElementById("hero");
+  const packets = document.getElementById("packets");
   const status = document.getElementById("path-status");
   if (!svg || !segments || !scene) return;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -168,7 +168,8 @@
     if (!scene.layout || !scene.layout.width) return;
     drawGroundHops();
     apex.ready = false;
-    moveSatellite();
+    cancelAnimationFrame(gliding);
+    glide(performance.now());
   };
 
   // ---- Status ---------------------------------------------------------------
@@ -265,7 +266,7 @@
   };
 
   const launch = (lostHop) => {
-    if (reduceMotion || document.hidden || scene.isHeld() || !apex.ready || !hero.animate) return;
+    if (reduceMotion || document.hidden || document.documentElement.dataset.page !== "dashboard" || !apex.ready || !packets.animate) return;
     const lines = ORDER.map((key) => parts.hops[key].line);
     const lengths = lines.map((line) => line.getTotalLength());
     const total = lengths.reduce((sum, length) => sum + length, 0);
@@ -280,7 +281,7 @@
     const packet = document.createElement("i");
     packet.className = "packet";
     packet.style.offsetPath = `path("${lines.map((line, index) => (index ? line.getAttribute("d").replace("M", "L") : line.getAttribute("d"))).join("")}")`;
-    hero.appendChild(packet);
+    packets.append(packet);
     const flight = packet.animate(
       [{ offsetDistance: "0%", opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.92 }, { offsetDistance: `${end * 100}%`, opacity: lostHop ? 1 : 0 }],
       { duration: PACKET_MS * end, easing: "linear", fill: "forwards" },
@@ -305,6 +306,7 @@
 
   // What descent.js needs to turn this path into the chain on the diagnostics page.
   window.houstonPath = {
+    svg,
     ...parts,
     satellite: { at: () => ({ x: apex.x, y: apex.y, known: apex.known }), name: satelliteName, detail: satelliteDetail },
   };

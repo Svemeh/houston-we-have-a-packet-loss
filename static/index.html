@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-page="dashboard" data-panels="dashboard" data-dock="incidents">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,6 +9,8 @@
   <link rel="preload" href="/vendor/jost.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <script src="/feed.js" defer></script>
+  <script src="/earth.js" defer></script>
+  <script src="/pages.js" defer></script>
   <script src="/segments.js" defer></script>
   <script src="/scene.js" defer></script>
   <script src="/path.js" defer></script>
@@ -19,19 +21,20 @@
   <script src="/vendor/three.min.js" defer></script>
   <script src="/readout.js" defer></script>
   <script src="/link.js" defer></script>
-  <script src="/pages.js" defer></script>
   <script src="/flight.js" defer></script>
   <script src="/descent.js" defer></script>
+  <script src="/ascent.js" defer></script>
 </head>
 
-<body class="dashboard-page">
+<body>
   <div class="hero" id="hero">
-    <div class="scene" aria-hidden="true">
+    <div class="scene" data-of="dashboard" aria-hidden="true">
       <canvas id="scene-earth"></canvas>
       <canvas id="scene-satellites"></canvas>
       <svg id="odyssey"></svg>
     </div>
-    <svg class="path" id="path" role="img" aria-label="Path from this machine through router, dish, satellite and Starlink PoP to the internet, with the failing hop in red"></svg>
+    <svg class="path" id="path" data-of="dashboard" role="img" aria-label="Path from this machine through router, dish, satellite and Starlink PoP to the internet, with the failing hop in red"></svg>
+    <div class="packets" id="packets" data-of="dashboard" aria-hidden="true"></div>
 
     <header class="topbar">
       <a class="wordmark" href="/" aria-label="Houston, We Have a Packet Loss">
@@ -43,10 +46,11 @@
         <a href="/sky">Sky</a>
         <a href="/diagnostics">Diagnostics</a>
       </nav>
-      <span class="connection-status" id="connection-status"><span class="connection-dot"></span><span id="connection-text">Connecting</span></span>
+      <span class="connection-status" id="connection-status" data-of="dashboard"><span class="connection-dot"></span><span id="connection-text">Connecting</span></span>
     </header>
+    <div class="dock" data-holds="incidents" aria-hidden="true"></div>
 
-    <main class="hero-grid">
+    <main class="hero-grid" data-of="dashboard">
       <section class="status" id="link-status">
         <h1 class="status-message" id="alarm-message">Awaiting telemetry</h1>
         <p class="path-status" id="path-status">Waiting for the first pings</p>
@@ -54,7 +58,7 @@
           <span class="mission-time tabular-num" id="uptime-clock">—:—:—:—</span>
           <span class="label">Time since grounded</span>
         </div>
-        <p class="apollo-line" id="apollo-line" title="Your dish's uptime flies Apollo 13: one lap to the Moon and back every 142:54:41." hidden></p>
+        <p class="apollo-line" id="apollo-line" title="Your dish's uptime flies Apollo 13: one lap to the Moon and back every 142:54:41."></p>
       </section>
 
       <div class="path-area" id="path-area">
@@ -125,7 +129,7 @@
     </main>
   </div>
 
-  <div class="deck">
+  <div class="deck" data-of="dashboard">
     <section class="history">
       <div class="deck-head">
         <h2>History</h2>

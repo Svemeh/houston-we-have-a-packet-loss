@@ -329,7 +329,7 @@
   };
 
   // The chain sits on the Earth's edge, like the path on the dashboard.
-  const LIMB = { x: 400, top: 148, radius: 1100, from: -40, to: 900 };
+  const LIMB = { x: 400, top: 148, radius: 1100, from: -40, to: 862 }; // it ends at the bottom of the drawing
   const limbY = (x) => LIMB.top + LIMB.radius - Math.sqrt(LIMB.radius ** 2 - (x - LIMB.x) ** 2);
   const limbArc = (from, to) => `M${from} ${limbY(from)}A${LIMB.radius} ${LIMB.radius} 0 0 1 ${to} ${limbY(to)}`;
   const NODE = {
@@ -355,11 +355,12 @@
   const buildChain = () => {
     const svg = byId("chain");
     const [macX] = NODE.mac, [routerX] = NODE.router, [dishX, dishY] = NODE.dish, [satX, satY] = NODE.sat, [popX, popY] = NODE.pop;
+    const bend = { x: popX - 30, y: satY + 30 }; // of the way down from the satellite
     svgEl(svg, "path", { d: limbArc(LIMB.from, LIMB.to), class: "chain-limb" });
     const paths = {
       lan: limbArc(macX, routerX),
       dish: limbArc(routerX, dishX),
-      space: `M${dishX} ${dishY}L${satX} ${satY}Q${popX - 30} ${satY + 30} ${popX} ${popY}`,
+      space: `M${dishX} ${dishY}L${satX} ${satY}Q${bend.x} ${bend.y} ${popX} ${popY}`,
       cloudflare: `${limbArc(popX, popX + 40)}C${popX + 90} ${limbY(popX + 90)} ${popX + 85} ${NODE.cloudflare[1]} ${popX + 130} ${NODE.cloudflare[1]}L${NODE.cloudflare[0]} ${NODE.cloudflare[1]}`,
       google: `${limbArc(popX, popX + 40)}C${popX + 90} ${limbY(popX + 90)} ${popX + 85} ${NODE.google[1]} ${popX + 130} ${NODE.google[1]}L${NODE.google[0]} ${NODE.google[1]}`,
     };
@@ -382,19 +383,36 @@
       const text = place === "right" ? { x: x + 13, y: y + 4, "text-anchor": "start" } : { x, y: y + 28, "text-anchor": "middle" };
       chainParts.nodes[key] = { mark, label: svgEl(svg, "text", { ...text, class: "chain-label" }, label) };
     }
-    svgEl(svg, "path", { d: "M-8 -9h3.5v18h-3.5zM4.5 -9h3.5v18h-3.5zM-8 -1.7h16v3.4h-16z", transform: `translate(${satX} ${satY})`, class: "chain-sat" });
+    const satMark = svgEl(svg, "path", { d: "M-8 -9h3.5v18h-3.5zM4.5 -9h3.5v18h-3.5zM-8 -1.7h16v3.4h-16z", transform: `translate(${satX} ${satY})`, class: "chain-sat" });
     const satLine = svgEl(svg, "text", { x: satX + 18, y: satY - 4, "text-anchor": "start" });
     chainParts.satName = svgEl(satLine, "tspan", { class: "chain-value" }, "satellite unknown");
     chainParts.satNote = svgEl(satLine, "tspan", { class: "chain-note", dx: 8 }, "");
 
-    // What descent.js needs to turn the dashboard's path into this chain.
+    // What descent.js and ascent.js need to carry the chain to another page.
     window.houstonChain = {
       svg,
       limb: LIMB,
       hops: chainParts.hops,
       nodes: chainParts.nodes,
-      satellite: { at: { x: satX, y: satY }, line: satLine, name: chainParts.satName, note: chainParts.satNote },
+      satellite: { at: { x: satX, y: satY }, bend, mark: satMark, line: satLine, name: chainParts.satName, note: chainParts.satNote },
     };
+    Object.assign(window.houstonPages.diagnostics, { layout: chainLayout, cut: chainCut });
+  };
+
+  // Where the chain is in the hero, in pixels: place() turns a point of the drawing into one on screen, and ground is
+  // the Earth under it. Browsers draw a panel on whole pixels, so its box is rounded the same way.
+  const chainLayout = () => {
+    const svg = byId("chain"), hero = byId("hero").getBoundingClientRect(), box = svg.getBoundingClientRect(), matrix = svg.getScreenCTM();
+    const nudge = (px) => Math.round(px * window.devicePixelRatio) / window.devicePixelRatio - px;
+    const scale = matrix.a, left = matrix.e - hero.left + nudge(box.left), top = matrix.f - hero.top + nudge(box.top);
+    const place = ({ x, y }) => ({ x: x * scale + left, y: y * scale + top });
+    return { place, scale, ground: { ...place({ x: LIMB.x, y: LIMB.top + LIMB.radius }), radius: LIMB.radius * scale } };
+  };
+
+  // A narrow screen cuts the chain off at its panel's edges. On the way to another page the cut opens up, from t = 1 to 0.
+  const chainCut = (t) => {
+    const hero = byId("hero").getBoundingClientRect(), panel = byId("chain").parentElement.getBoundingClientRect();
+    return `inset(0 ${(hero.right - panel.right) * t}px 0 ${(panel.left - hero.left) * t}px)`;
   };
 
   const setSegment = (key, rttText, lossText, state, missing) => {
@@ -548,7 +566,6 @@
   buildLanes();
   window.addEventListener("resize", redraw);
   window.addEventListener("houston:serving", drawChain);
-  window.addEventListener("houston:sky", drawChain);
   connectLive();
   loadRange();
   setInterval(() => {

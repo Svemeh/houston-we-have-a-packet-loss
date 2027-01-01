@@ -110,7 +110,7 @@
   const place = () => {
     const known = uptime != null;
     craft.style.display = craftName.style.display = flown.style.display = known ? "" : "none";
-    if (line) line.hidden = !known;
+    if (!known && line) line.textContent = "";
     if (!known) return;
     const elapsed = uptime % SPLASHDOWN_S, lap = Math.floor(uptime / SPLASHDOWN_S) + 1;
     const milestone = MILESTONES.filter(([time]) => time <= elapsed).pop()[1];

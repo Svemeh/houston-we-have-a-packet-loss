@@ -92,8 +92,8 @@
     }
   };
 
-  // isOnShow tells whether someone can see a page. pages.js can hold two in one tab and publishes which one is up.
-  shared.isOnShow = (page) => !document.hidden && (!page || !shared.page || shared.page === page);
+  // isOnShow tells whether someone can see a page, or any page when none is named. pages.js publishes which one is up.
+  shared.isOnShow = (page) => !document.hidden && (!page || shared.page === page);
 
   // liveStream is open only while its page is on show: a browser allows six connections to Houston in total.
   shared.liveStream = (url, attach, onResume, page) => {
