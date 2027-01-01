@@ -256,12 +256,6 @@ func (tracker *GameTracker) UndoDisconnect() error {
 	return nil
 }
 
-func (tracker *GameTracker) setHotkey(name string) {
-	tracker.mutex.Lock()
-	defer tracker.mutex.Unlock()
-	tracker.hotkey = name
-}
-
 // loggedDisconnect is a disconnect with the game it happened in.
 type loggedDisconnect struct {
 	Game string `json:"game"`

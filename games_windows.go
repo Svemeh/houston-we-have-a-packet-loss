@@ -207,6 +207,12 @@ func runDisconnectHotkey(ctx context.Context, tracker *GameTracker) {
 	}
 }
 
+func (tracker *GameTracker) setHotkey(name string) {
+	tracker.mutex.Lock()
+	defer tracker.mutex.Unlock()
+	tracker.hotkey = name
+}
+
 func playBeep(frequencyHz uint32, length time.Duration) {
 	_, _, _ = beep.Call(uintptr(frequencyHz), uintptr(length.Milliseconds()))
 }
